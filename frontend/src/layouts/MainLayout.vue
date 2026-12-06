@@ -58,7 +58,7 @@ const parentBreadcrumb = computed(() => {
   if (name === 'knowledge-detail' || name === 'knowledge-create' || name === 'knowledge-upload') {
     return { label: '知识库', to: '/knowledge' }
   }
-  if (name === 'workflow-editor') {
+  if (name === 'workflow-editor' || name?.startsWith('workflow-')) {
     return { label: '工作流', to: '/workflows' }
   }
   return null

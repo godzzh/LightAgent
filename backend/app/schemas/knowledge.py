@@ -154,3 +154,42 @@ class WorkflowRunRequest(BaseModel):
 class WorkflowSingleNodeRunRequest(BaseModel):
     inputs: dict[str, Any] = Field(default_factory=dict)
     variables: dict[str, Any] = Field(default_factory=dict)
+
+
+class WorkflowPublishRequest(BaseModel):
+    note: str = "发布更新"
+
+
+class WorkflowSiteUpdateRequest(BaseModel):
+    site_enabled: Optional[bool] = None
+    site_config: Optional[dict[str, Any]] = None
+
+
+class WorkflowApiToggleRequest(BaseModel):
+    api_enabled: bool
+
+
+class WorkflowApiKeyCreateRequest(BaseModel):
+    name: str = Field("default", min_length=1, max_length=64)
+
+
+class WebAppRunRequest(BaseModel):
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    query: Optional[str] = None
+    history: list[dict[str, str]] = Field(default_factory=list)
+    conversation_id: Optional[str] = None
+    conversation_variables: dict[str, Any] = Field(default_factory=dict)
+    end_user_id: Optional[str] = None
+    stream: bool = True
+
+
+class WebAppConversationUpdateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255)
+
+
+class OpenWorkflowRunRequest(BaseModel):
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    query: Optional[str] = None
+    conversation_id: Optional[str] = None
+    user: Optional[str] = None
+    stream: bool = False

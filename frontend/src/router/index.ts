@@ -9,6 +9,18 @@ const routes: RouteRecordRaw[] = [
     meta: { public: true, title: '登录' },
   },
   {
+    path: '/app/workflow/:token',
+    name: 'webapp-workflow',
+    component: () => import('@/views/webapp/WorkflowWebAppView.vue'),
+    meta: { public: true, title: 'Web 应用' },
+  },
+  {
+    path: '/app/chat/:token',
+    name: 'webapp-chat',
+    component: () => import('@/views/webapp/ChatflowWebAppView.vue'),
+    meta: { public: true, title: 'Web 应用' },
+  },
+  {
     path: '/',
     component: () => import('@/layouts/MainLayout.vue'),
     redirect: '/dashboard',
@@ -71,9 +83,38 @@ const routes: RouteRecordRaw[] = [
       },
       {
         path: 'workflows/:id',
-        name: 'workflow-editor',
-        component: () => import('@/views/workflow/WorkflowEditorView.vue'),
-        meta: { title: '工作流编辑器', hideInMenu: true, fullscreen: true },
+        component: () => import('@/views/workflow/WorkflowDetailLayout.vue'),
+        meta: { title: '工作流详情', hideInMenu: true, fullscreen: true },
+        children: [
+          {
+            path: '',
+            redirect: (to) => `/workflows/${to.params.id}/workflow`,
+          },
+          {
+            path: 'workflow',
+            name: 'workflow-orchestrate',
+            component: () => import('@/views/workflow/WorkflowEditorView.vue'),
+            meta: { title: '编排', hideInMenu: true, fullscreen: true },
+          },
+          {
+            path: 'access-point',
+            name: 'workflow-access-point',
+            component: () => import('@/views/workflow/WorkflowAccessPointView.vue'),
+            meta: { title: '访问入口', hideInMenu: true, fullscreen: true },
+          },
+          {
+            path: 'logs',
+            name: 'workflow-logs',
+            component: () => import('@/views/workflow/WorkflowLogsView.vue'),
+            meta: { title: '日志', hideInMenu: true, fullscreen: true },
+          },
+          {
+            path: 'overview',
+            name: 'workflow-overview',
+            component: () => import('@/views/workflow/WorkflowMonitorView.vue'),
+            meta: { title: '监测', hideInMenu: true, fullscreen: true },
+          },
+        ],
       },
       {
         path: 'logs',

@@ -15,6 +15,8 @@ from app.core.response import EnvelopeRoute
 from app.core.security import hash_api_key
 from app.models.application import ApiKey, Application
 from app.models.base import utcnow
+from app.models.workflow import Workflow, WorkflowApiKey
+from app.schemas.knowledge import OpenWorkflowRunRequest
 from app.services.agent.service import chat_once, stream_chat
 from app.services.workflow.service import run_workflow, stream_workflow
 from app.utils.sse import sse_response
@@ -126,4 +128,96 @@ async def open_info(app_id: str, app: Application = Depends(_auth_app)):
         "app_type": app.app_type,
         "welcome_message": cfg.get("welcome_message", ""),
         "opening_questions": cfg.get("opening_questions", []),
+    }
+
+
+async def _auth_workflow(
+    workflow_id: str,
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+    db: AsyncSession = Depends(get_db),
+) -> tuple[Workflow, WorkflowApiKey]:
+    raw = _extract_key(request, authorization, x_api_key)
+    digest = hash_api_key(raw)
+    key = (
+        await db.execute(
+            select(WorkflowApiKey).where(
+                WorkflowApiKey.key_hash == digest, WorkflowApiKey.enabled.is_(True)
+            )
+        )
+    ).scalar_one_or_none()
+    if not key:
+        raise UnauthorizedError("API Key 无效")
+    if key.workflow_id != workflow_id:
+        raise ForbiddenError("API Key 与工作流不匹配")
+
+    wf = await db.get(Workflow, workflow_id)
+    if not wf:
+        raise NotFoundError("工作流不存在")
+    if wf.status != "published" or wf.api_enabled is False:
+        raise ForbiddenError("工作流未发布或 API 访问未开启")
+
+    key.last_used_at = utcnow()
+    await db.commit()
+    return wf, key
+
+
+@router.post("/workflows/{workflow_id}/run", summary="调用已发布工作流独立 API（流式/非流式）")
+async def open_workflow_run(
+    workflow_id: str,
+    payload: OpenWorkflowRunRequest,
+    auth_ctx: tuple[Workflow, WorkflowApiKey] = Depends(_auth_workflow),
+):
+    wf, key = auth_ctx
+    end_user_id = (payload.user or "").strip() or f"api:{key.key_prefix}"
+    if payload.stream:
+        return sse_response(
+            stream_workflow(
+                workflow_id=wf.id,
+                inputs=payload.inputs,
+                query=payload.query,
+                conversation_id=payload.conversation_id,
+                end_user_id=end_user_id,
+                use_published=True,
+                source="api",
+            )
+        )
+    result = await run_workflow(
+        workflow_id=wf.id,
+        inputs=payload.inputs,
+        query=payload.query,
+        conversation_id=payload.conversation_id,
+        end_user_id=end_user_id,
+        use_published=True,
+        source="api",
+    )
+    return {
+        "run_id": result.get("run_id"),
+        "outputs": result.get("outputs", {}),
+        "usage": result.get("usage", {}),
+        "duration_ms": result.get("duration_ms", 0),
+    }
+
+
+@router.get("/workflows/{workflow_id}/info", summary="已发布工作流公开元信息")
+async def open_workflow_info(
+    workflow_id: str,
+    auth_ctx: tuple[Workflow, WorkflowApiKey] = Depends(_auth_workflow),
+):
+    wf, _ = auth_ctx
+    active_graph = wf.published_graph if wf.published_graph else (wf.graph or {})
+    start_node = next(
+        (n for n in (active_graph.get("nodes") or []) if n.get("type") == "start"), None
+    )
+    start_params = ((start_node or {}).get("data") or {}).get("params") or []
+    features = wf.published_features if wf.published_features is not None else (wf.features or {})
+    return {
+        "id": wf.id,
+        "name": wf.name,
+        "description": wf.description or "",
+        "mode": wf.mode or "workflow",
+        "version": wf.version,
+        "start_params": start_params,
+        "features": features,
     }

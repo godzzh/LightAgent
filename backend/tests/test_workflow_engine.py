@@ -113,3 +113,136 @@ async def test_code_node_expression():
     events = await run_graph(g, {"n": 21})
     final = next(e for e in events if e["event"] == "run_completed")
     assert final["data"]["outputs"]["answer"] == "结果 42"
+
+
+async def test_llm_node_context_variable_and_none_params():
+    from types import SimpleNamespace
+    from app.engines.nodes import run_llm
+
+    captured: dict = {}
+
+    class _MockProvider:
+        async def chat_stream(self, model, messages, *, temperature=0.7, top_p=1.0, max_tokens=2048, tools=None):
+            captured["model"] = model
+            captured["messages"] = messages
+            captured["temperature"] = temperature
+            captured["top_p"] = top_p
+            captured["max_tokens"] = max_tokens
+            yield {"type": "token", "content": "测试回复"}
+            yield {"type": "usage", "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}}
+
+    async def get_provider(_model_config_id):
+        cfg = SimpleNamespace(model_name="mock-model", temperature=0.5, top_p=0.9, max_tokens=1024)
+        return _MockProvider(), cfg
+
+    ctx = NodeContext(
+        db=None,
+        variables={"sys": {"query": "你好", "conversation_id": "conv-123"}},
+        get_provider=get_provider,
+        mode="chatflow",
+    )
+    out = await run_llm(
+        node(
+            "llm_1",
+            "llm",
+            {
+                "system_prompt": "你是助手",
+                "user_prompt": "{{sys.query}}",
+                "context_variable": "sys.conversation_id",
+                "temperature": None,
+            },
+        ),
+        ctx,
+    )
+    assert out["text"] == "测试回复"
+    assert captured["temperature"] == 0.5
+    assert "[参考知识上下文]\nconv-123" in captured["messages"][0].content
+
+    # 缺失的 context_variable 不应抛出 KeyError 或 AttributeError
+    captured.clear()
+    out2 = await run_llm(
+        node(
+            "llm_1",
+            "llm",
+            {
+                "system_prompt": "你是助手",
+                "user_prompt": "{{sys.query}}",
+                "context_variable": "kb_1.text",
+            },
+        ),
+        ctx,
+    )
+    assert out2["text"] == "测试回复"
+    assert "[参考知识上下文]" not in captured["messages"][0].content
+
+
+async def test_condition_cases_bare_variable_and_missing():
+    from app.engines.nodes import run_condition
+
+    ctx = NodeContext(db=None, variables={"start": {"score": 90}})
+    res_hit = await run_condition(
+        node(
+            "cond_1",
+            "condition",
+            {
+                "cases": [
+                    {
+                        "id": "case_high",
+                        "logical_operator": "and",
+                        "conditions": [{"variable": "start.score", "operator": "gt", "value": "80"}],
+                    }
+                ]
+            },
+        ),
+        ctx,
+    )
+    assert res_hit == {"result": True, "branch": "case_high"}
+
+    res_missing = await run_condition(
+        node(
+            "cond_2",
+            "condition",
+            {
+                "cases": [
+                    {
+                        "id": "case_empty",
+                        "logical_operator": "and",
+                        "conditions": [{"variable": "missing_node.val", "operator": "empty", "value": ""}],
+                    }
+                ]
+            },
+        ),
+        ctx,
+    )
+    assert res_missing == {"result": True, "branch": "case_empty"}
+
+
+async def test_variable_aggregator_skips_missing_branch():
+    from app.engines.nodes import run_variable_aggregator
+
+    ctx = NodeContext(db=None, variables={"branch_b": {"text": "来自B分支"}})
+    res = await run_variable_aggregator(
+        node("agg_1", "variable_aggregator", {"variables": ["{{branch_a.text}}", "branch_b.text"]}),
+        ctx,
+    )
+    assert res == {"output": "来自B分支"}
+
+
+async def test_end_node_value_selector():
+    from app.engines.nodes import run_end
+
+    ctx = NodeContext(db=None, variables={"llm_1": {"text": "最终结果"}})
+    res = await run_end(
+        node(
+            "end_1",
+            "end",
+            {
+                "outputs": [
+                    {"name": "answer", "value_selector": "llm_1.text"},
+                    {"name": "missing", "value_selector": "none_node.field"},
+                ]
+            },
+        ),
+        ctx,
+    )
+    assert res == {"answer": "最终结果", "missing": ""}

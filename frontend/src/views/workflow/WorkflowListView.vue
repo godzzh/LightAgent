@@ -117,17 +117,28 @@ function remove(wf: Workflow) {
 }
 
 function cardOptions(wf: Workflow) {
-  return [
+  const items: any[] = [
     { label: '编辑工作流', key: 'edit', icon: () => h(LaIcon, { name: 'edit', size: 14 }) },
+  ]
+  if (wf.status === 'published' && wf.webapp_path && wf.site_enabled !== false) {
+    items.push({
+      label: '打开 Web 应用',
+      key: 'webapp',
+      icon: () => h(LaIcon, { name: 'shareBox', size: 14 }),
+    })
+  }
+  items.push(
     { label: '复制', key: 'duplicate', icon: () => h(LaIcon, { name: 'copy', size: 14 }) },
     { label: '导出 DSL', key: 'export', icon: () => h(LaIcon, { name: 'download', size: 14 }) },
     { type: 'divider', key: 'd1' },
     { label: '删除', key: 'delete', icon: () => h(LaIcon, { name: 'trash', size: 14 }) },
-  ]
+  )
+  return items
 }
 
 function onCardAction(key: string, wf: Workflow) {
   if (key === 'edit') router.push(`/workflows/${wf.id}`)
+  else if (key === 'webapp' && wf.webapp_path) window.open(`${window.location.origin}${wf.webapp_path}`, '_blank', 'noopener,noreferrer')
   else if (key === 'duplicate') duplicate(wf)
   else if (key === 'export') exportDsl(wf)
   else if (key === 'delete') remove(wf)

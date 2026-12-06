@@ -159,7 +159,7 @@ class NodeExecutionError(Exception):
 
 @dataclass
 class NodeContext:
-    db: AsyncSession
+    db: Optional[AsyncSession] = None
     variables: dict[str, Any] = field(default_factory=dict)  # node_id -> outputs
     get_provider: Optional[Callable[[Optional[str]], Awaitable[tuple[BaseLLMProvider, ModelConfig]]]] = None
     retrieve: Optional[Callable[..., Awaitable[list[dict]]]] = None
@@ -184,6 +184,17 @@ def _require(data: dict, key: str, label: str) -> Any:
     if val in (None, "", [], {}):
         raise ValidationFailedError(f"{label} 未配置")
     return val
+
+
+def _safe_resolve_path(context: dict[str, Any], path: str, default: Any = None) -> Any:
+    """安全解析变量路径：自动剥离大括号，变量缺失时返回默认值而非抛 KeyError。"""
+    cleaned = str(path or "").strip().strip("{}").strip()
+    if not cleaned:
+        return default
+    try:
+        return resolve_path(context, cleaned)
+    except KeyError:
+        return default
 
 
 # --------------------------------------------------------------------- start
@@ -219,8 +230,14 @@ async def run_llm(node: dict, ctx: NodeContext) -> dict:
     user_prompt = str(ctx.resolve(data.get("user_prompt") or "") or "")
     context_var = data.get("context_variable") or ""
     if context_var:
-        ctx_text = resolve_path(context_var.strip("{} "), ctx.variables)
-        if ctx_text:
+        ctx_val = _safe_resolve_path(ctx.variables, str(context_var))
+        if ctx_val not in (None, "", [], {}):
+            if isinstance(ctx_val, str):
+                ctx_text = ctx_val
+            elif isinstance(ctx_val, (int, float, bool)):
+                ctx_text = str(ctx_val)
+            else:
+                ctx_text = json.dumps(ctx_val, ensure_ascii=False, default=str)
             system_prompt = f"{system_prompt}\n\n[参考知识上下文]\n{ctx_text}".strip()
     if not user_prompt:
         if ctx.mode == "chatflow" and (ctx.variables.get("sys") or {}).get("query"):
@@ -251,9 +268,9 @@ async def run_llm(node: dict, ctx: NodeContext) -> dict:
     async for ev in provider.chat_stream(
         cfg.model_name,
         messages,
-        temperature=float(data.get("temperature", cfg.temperature)),
-        top_p=float(data.get("top_p", cfg.top_p)),
-        max_tokens=int(data.get("max_tokens", cfg.max_tokens)),
+        temperature=float(data["temperature"] if data.get("temperature") is not None else cfg.temperature),
+        top_p=float(data["top_p"] if data.get("top_p") is not None else cfg.top_p),
+        max_tokens=int(data["max_tokens"] if data.get("max_tokens") is not None else cfg.max_tokens),
     ):
         if ev["type"] == "token":
             text_parts.append(ev["content"])
@@ -393,7 +410,7 @@ async def run_condition(node: dict, ctx: NodeContext) -> dict:
             for cond in conds:
                 raw_var = cond.get("variable") or cond.get("left") or ""
                 if isinstance(raw_var, str) and raw_var and "{{" not in raw_var:
-                    left_val = resolve_path(raw_var, ctx.variables)
+                    left_val = _safe_resolve_path(ctx.variables, raw_var)
                 else:
                     left_val = ctx.resolve(raw_var)
                 right_val = ctx.resolve(cond.get("value") if "value" in cond else cond.get("right"))
@@ -488,10 +505,7 @@ async def run_variable_aggregator(node: dict, ctx: NodeContext) -> dict:
     data = node.get("data") or {}
     var_paths: list[str] = data.get("variables") or []
     for path in var_paths:
-        cleaned = str(path).strip().strip("{}").strip()
-        if not cleaned:
-            continue
-        val = resolve_path(cleaned, ctx.variables)
+        val = _safe_resolve_path(ctx.variables, str(path))
         if val not in (None, "", [], {}):
             return {"output": val}
     return {"output": ""}
@@ -533,7 +547,7 @@ async def run_end(node: dict, ctx: NodeContext) -> dict:
             if "{{" in selector:
                 result[key] = render_template(selector, ctx.variables, strict=False, keep_unknown=False)
             elif selector:
-                result[key] = resolve_path(selector, ctx.variables)
+                result[key] = _safe_resolve_path(ctx.variables, selector, default="")
             else:
                 result[key] = ""
         ctx.end_outputs = result

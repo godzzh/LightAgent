@@ -305,6 +305,13 @@ export interface WorkflowVarItem {
   description?: string
 }
 
+export interface WorkflowSiteConfig {
+  title?: string
+  description?: string
+  copyright?: string
+  show_workflow_steps?: boolean
+}
+
 export interface Workflow {
   id: string
   name: string
@@ -323,9 +330,130 @@ export interface Workflow {
   version: number
   status: string
   published_at?: string | null
+  has_published_version?: boolean
+  site_enabled?: boolean
+  api_enabled?: boolean
+  site_token?: string
+  site_config?: WorkflowSiteConfig
+  webapp_path?: string
   run_count: number
   created_at: string
   updated_at: string
+}
+
+export interface WorkflowApiKeyItem {
+  id: string
+  name: string
+  key_prefix: string
+  enabled: boolean
+  last_used_at?: string | null
+  created_at: string
+  api_key?: string
+}
+
+export interface WorkflowRunItem {
+  id: string
+  workflow_id?: string
+  conversation_id?: string | null
+  end_user_id?: string
+  workflow_version?: number | null
+  status: string
+  inputs: Record<string, any>
+  outputs: Record<string, any>
+  error?: string
+  duration_ms: number
+  prompt_tokens?: number
+  completion_tokens?: number
+  total_tokens: number
+  source: string
+  started_at?: string | null
+  finished_at?: string | null
+  created_at: string
+}
+
+export interface WorkflowRunNodeItem {
+  node_id: string
+  node_type: string
+  title: string
+  status: string
+  inputs: Record<string, any>
+  outputs: Record<string, any>
+  error?: string
+  duration_ms: number
+}
+
+export interface WorkflowRunDetail {
+  run: WorkflowRunItem
+  nodes: WorkflowRunNodeItem[]
+}
+
+export interface WorkflowStatistics {
+  summary: {
+    total_runs: number
+    succeeded_runs: number
+    failed_runs: number
+    success_rate: number
+    active_users: number
+    total_tokens: number
+    prompt_tokens: number
+    completion_tokens: number
+    avg_duration_ms: number
+    avg_interactions: number
+  }
+  daily_runs: { date: string; runs: number; succeeded: number; failed: number }[]
+  daily_users: { date: string; terminal_count: number }[]
+  daily_tokens: { date: string; token_count: number; prompt_tokens: number; completion_tokens: number }[]
+  daily_avg_interactions: { date: string; interactions: number }[]
+  daily_avg_latency: { date: string; latency_ms: number }[]
+  source_breakdown: { source: string; count: number }[]
+}
+
+export interface WorkflowStartParam {
+  name: string
+  type: 'string' | 'number' | 'boolean' | 'object'
+  required?: boolean
+  default?: any
+  description?: string
+}
+
+export interface WebAppMeta {
+  id: string
+  name: string
+  description: string
+  mode: WorkflowMode
+  icon: string
+  icon_bg: string
+  version: number
+  published_at?: string | null
+  site_config: WorkflowSiteConfig
+  features: {
+    welcome_message?: string
+    opening_questions?: string[]
+    show_citation?: boolean
+  }
+  start_params: WorkflowStartParam[]
+}
+
+export interface WebAppConversation {
+  id: string
+  title: string
+  inputs?: Record<string, any>
+  conversation_variables?: Record<string, any>
+  created_at: string
+  updated_at: string
+}
+
+export interface WebAppMessage {
+  id: string
+  run_id?: string | null
+  role: 'user' | 'assistant'
+  content: string
+  meta?: {
+    steps?: any[]
+    duration_ms?: number
+    error?: string
+  }
+  created_at?: string
 }
 
 export interface RunLog {

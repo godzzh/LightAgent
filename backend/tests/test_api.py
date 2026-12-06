@@ -352,3 +352,307 @@ def test_model_providers_dify_workflow(client, token):
     assert client.delete(f"/api/v1/models/providers/{ds_id}", headers=auth(token)).status_code == 200
     assert client.delete(f"/api/v1/models/providers/{ol_id}", headers=auth(token)).status_code == 200
 
+
+def test_workflow_stream_run_isolated_db_session(client, token, monkeypatch):
+    """回归测试：SSE 流式执行期间后台节点加载模型配置不能与主循环落库共享 AsyncSession。"""
+    # 1. 创建免 Key Ollama 供应商，获取真实入库的 llm model_config_id
+    ol = client.post(
+        "/api/v1/models/providers",
+        json={
+            "name": "Ollama 流式测试",
+            "provider_type": "ollama",
+            "base_url": "http://localhost:11434/v1",
+            "api_key": "",
+            "auto_add_recommended": True,
+        },
+        headers=auth(token),
+    )
+    assert ol.status_code == 200, ol.text
+    ol_data = ol.json()["data"]
+    ol_id = ol_data["id"]
+    llm_cfg = next(m for m in ol_data["configs"] if m["model_type"] == "llm")
+
+    # 2. 创建 chatflow 并为 llm_1 配置 model_config_id 与 context_variable
+    wf = client.post(
+        "/api/v1/workflows",
+        json={"name": "流式并发会话回归测试", "mode": "chatflow"},
+        headers=auth(token),
+    )
+    assert wf.status_code == 200, wf.text
+    wf_data = wf.json()["data"]
+    wf_id = wf_data["id"]
+    graph = wf_data["graph"]
+    for node in graph["nodes"]:
+        if node["id"] == "llm_1":
+            node["data"]["model_config_id"] = llm_cfg["id"]
+            node["data"]["context_variable"] = "sys.conversation_id"
+
+    upd = client.patch(
+        f"/api/v1/workflows/{wf_id}",
+        json={"graph": graph},
+        headers=auth(token),
+    )
+    assert upd.status_code == 200, upd.text
+
+    # 3. 仅替换 build_provider，保留 get_model_config / build_provider_for_config 的真实 SQL 查询
+    class _FakeProvider:
+        async def chat_stream(self, model_name, messages, **kwargs):
+            yield {"type": "token", "content": "测试回复"}
+            yield {
+                "type": "usage",
+                "usage": {"prompt_tokens": 5, "completion_tokens": 4, "total_tokens": 9},
+            }
+
+    monkeypatch.setattr("app.providers.registry.build_provider", lambda provider: _FakeProvider())
+
+    try:
+        res = client.post(
+            f"/api/v1/workflows/{wf_id}/run",
+            json={
+                "inputs": {"query": "你是什么模型"},
+                "query": "你是什么模型",
+                "history": [],
+                "conversation_id": "conv_test_01",
+                "conversation_variables": {},
+                "stream": True,
+            },
+            headers=auth(token),
+        )
+        assert res.status_code == 200, res.text
+        body_text = res.text
+        assert "event: node_started" in body_text
+        assert "event: node_token" in body_text
+        assert "event: node_completed" in body_text
+        assert "event: run_completed" in body_text
+        assert "event: run_error" not in body_text
+        assert "event: run_failed" not in body_text
+        assert "InvalidRequestError" not in body_text
+
+        runs_res = client.get(f"/api/v1/workflows/{wf_id}/runs", headers=auth(token))
+        assert runs_res.status_code == 200, runs_res.text
+        items = runs_res.json()["data"]["items"]
+        assert any(r["status"] == "succeeded" for r in items)
+    finally:
+        client.delete(f"/api/v1/workflows/{wf_id}", headers=auth(token))
+        client.delete(f"/api/v1/models/providers/{ol_id}", headers=auth(token))
+
+
+def test_workflow_access_point_webapp_logs_and_statistics(client, token):
+    # 1. 创建纯变量替换型编排工作流（无需外部模型即可端到端执行）
+    wf_graph = {
+        "nodes": [
+            {
+                "id": "start_1",
+                "type": "start",
+                "position": {"x": 80, "y": 160},
+                "data": {
+                    "title": "开始",
+                    "params": [{"name": "query", "type": "string", "required": True, "default": ""}],
+                },
+            },
+            {
+                "id": "tmpl_1",
+                "type": "template",
+                "position": {"x": 320, "y": 160},
+                "data": {"title": "模板", "template": "v1:{{start.query}}"},
+            },
+            {
+                "id": "end_1",
+                "type": "end",
+                "position": {"x": 580, "y": 160},
+                "data": {"title": "结束", "outputs": [{"name": "answer", "value_selector": "tmpl_1.output"}]},
+            },
+        ],
+        "edges": [
+            {"id": "e1", "source": "start_1", "target": "tmpl_1"},
+            {"id": "e2", "source": "tmpl_1", "target": "end_1"},
+        ],
+    }
+    wf_res = client.post(
+        "/api/v1/workflows",
+        json={"name": "访问入口与WebApp测试", "mode": "workflow", "graph": wf_graph},
+        headers=auth(token),
+    )
+    assert wf_res.status_code == 200, wf_res.text
+    wf_id = wf_res.json()["data"]["id"]
+
+    cf_graph = {
+        "nodes": [
+            {"id": "start_1", "type": "start", "position": {"x": 80, "y": 160}, "data": {"title": "开始", "params": []}},
+            {"id": "tmpl_1", "type": "template", "position": {"x": 320, "y": 160}, "data": {"title": "模板", "template": "reply:{{sys.query}}"}},
+            {"id": "answer_1", "type": "answer", "position": {"x": 580, "y": 160}, "data": {"title": "直接回复", "answer": "{{tmpl_1.output}}"}},
+        ],
+        "edges": [
+            {"id": "e1", "source": "start_1", "target": "tmpl_1"},
+            {"id": "e2", "source": "tmpl_1", "target": "answer_1"},
+        ],
+    }
+    cf_res = client.post(
+        "/api/v1/workflows",
+        json={"name": "对话WebApp测试", "mode": "chatflow", "graph": cf_graph},
+        headers=auth(token),
+    )
+    assert cf_res.status_code == 200, cf_res.text
+    cf_id = cf_res.json()["data"]["id"]
+
+    try:
+        # 2. 发布并生成 site_token 与 published_graph 快照
+        pub = client.post(
+            f"/api/v1/workflows/{wf_id}/publish",
+            json={"note": "首次发布"},
+            headers=auth(token),
+        )
+        assert pub.status_code == 200, pub.text
+        pub_data = pub.json()["data"]
+        site_token = pub_data["site_token"]
+        assert site_token
+        assert pub_data["webapp_path"] == f"/app/workflow/{site_token}"
+
+        # 修改草稿为 v2，但未发布 -> WebApp 仍应按 v1 快照执行
+        draft_graph = {
+            **wf_graph,
+            "nodes": [
+                wf_graph["nodes"][0],
+                {**wf_graph["nodes"][1], "data": {"title": "模板", "template": "v2:{{start.query}}"}},
+                wf_graph["nodes"][2],
+            ],
+        }
+        upd = client.patch(f"/api/v1/workflows/{wf_id}", json={"graph": draft_graph}, headers=auth(token))
+        assert upd.status_code == 200
+
+        # 3. 公开 WebApp（不带后台 token）访问 meta 与运行
+        meta_res = client.get(f"/api/v1/webapp/{site_token}/meta")
+        assert meta_res.status_code == 200, meta_res.text
+        assert meta_res.json()["data"]["start_params"][0]["name"] == "query"
+
+        run_webapp = client.post(
+            f"/api/v1/webapp/{site_token}/run",
+            json={"inputs": {"query": "hello"}, "end_user_id": "visitor_1", "stream": False},
+        )
+        assert run_webapp.status_code == 200, run_webapp.text
+        assert run_webapp.json()["data"]["outputs"]["answer"] == "v1:hello"
+
+        # 4. 站点设置、停用/启用与重置 Token
+        site_upd = client.patch(
+            f"/api/v1/workflows/{wf_id}/site",
+            json={"site_enabled": False, "site_config": {"title": "自定义标题", "copyright": "LA"}},
+            headers=auth(token),
+        )
+        assert site_upd.status_code == 200
+        assert client.get(f"/api/v1/webapp/{site_token}/meta").status_code == 403
+
+        client.patch(
+            f"/api/v1/workflows/{wf_id}/site",
+            json={"site_enabled": True},
+            headers=auth(token),
+        )
+        reset_res = client.post(f"/api/v1/workflows/{wf_id}/site/reset-token", headers=auth(token))
+        assert reset_res.status_code == 200
+        new_token = reset_res.json()["data"]["site_token"]
+        assert new_token != site_token
+        assert client.get(f"/api/v1/webapp/{site_token}/meta").status_code == 404
+        assert client.get(f"/api/v1/webapp/{new_token}/meta").json()["data"]["site_config"]["title"] == "自定义标题"
+
+        # 5. API Key 管理与开放接口调用
+        key_res = client.post(
+            f"/api/v1/workflows/{wf_id}/api-keys",
+            json={"name": "test-key"},
+            headers=auth(token),
+        )
+        assert key_res.status_code == 200, key_res.text
+        key_id = key_res.json()["data"]["id"]
+        raw_key = key_res.json()["data"]["api_key"]
+
+        keys_list = client.get(f"/api/v1/workflows/{wf_id}/api-keys", headers=auth(token))
+        assert len(keys_list.json()["data"]) == 1
+
+        open_info = client.get(
+            f"/api/v1/open/workflows/{wf_id}/info",
+            headers={"Authorization": f"Bearer {raw_key}"},
+        )
+        assert open_info.status_code == 200
+
+        open_run = client.post(
+            f"/api/v1/open/workflows/{wf_id}/run",
+            json={"inputs": {"query": "api_hi"}, "user": "ext_user_1", "stream": False},
+            headers={"X-API-Key": raw_key},
+        )
+        assert open_run.status_code == 200, open_run.text
+        assert open_run.json()["data"]["outputs"]["answer"] == "v1:api_hi"
+
+        # 停用 API -> 403；删除 Key -> 401
+        client.patch(f"/api/v1/workflows/{wf_id}/api-enable", json={"api_enabled": False}, headers=auth(token))
+        assert (
+            client.post(
+                f"/api/v1/open/workflows/{wf_id}/run",
+                json={"inputs": {"query": "x"}, "stream": False},
+                headers={"Authorization": f"Bearer {raw_key}"},
+            ).status_code
+            == 403
+        )
+        client.patch(f"/api/v1/workflows/{wf_id}/api-enable", json={"api_enabled": True}, headers=auth(token))
+        client.delete(f"/api/v1/workflows/{wf_id}/api-keys/{key_id}", headers=auth(token))
+        assert (
+            client.post(
+                f"/api/v1/open/workflows/{wf_id}/run",
+                json={"inputs": {"query": "x"}, "stream": False},
+                headers={"Authorization": f"Bearer {raw_key}"},
+            ).status_code
+            == 401
+        )
+
+        # 6. 日志按 source / status / keyword 筛选与统计接口
+        runs_webapp = client.get(
+            f"/api/v1/workflows/{wf_id}/runs?source=webapp&status=succeeded&keyword=hello",
+            headers=auth(token),
+        )
+        assert runs_webapp.status_code == 200
+        assert runs_webapp.json()["data"]["total"] == 1
+        run_id = runs_webapp.json()["data"]["items"][0]["id"]
+
+        run_detail = client.get(f"/api/v1/workflows/runs/{run_id}", headers=auth(token))
+        assert run_detail.status_code == 200
+        assert run_detail.json()["data"]["run"]["source"] == "webapp"
+        assert len(run_detail.json()["data"]["nodes"]) >= 2
+
+        stats = client.get(f"/api/v1/workflows/{wf_id}/statistics?days=7", headers=auth(token))
+        assert stats.status_code == 200, stats.text
+        s_data = stats.json()["data"]
+        assert s_data["summary"]["total_runs"] == 2
+        assert s_data["summary"]["active_users"] == 2
+        assert len(s_data["daily_runs"]) >= 1
+
+        # 7. Chatflow WebApp 会话持久化测试
+        cf_pub = client.post(f"/api/v1/workflows/{cf_id}/publish", headers=auth(token))
+        assert cf_pub.status_code == 200
+        cf_token = cf_pub.json()["data"]["site_token"]
+
+        cf_run = client.post(
+            f"/api/v1/webapp/{cf_token}/run",
+            json={"query": "你好Chatflow", "end_user_id": "chat_u1", "stream": False},
+        )
+        assert cf_run.status_code == 200, cf_run.text
+        conv_id = cf_run.json()["data"]["conversation_id"]
+        assert cf_run.json()["data"]["outputs"]["answer"] == "reply:你好Chatflow"
+
+        convs = client.get(f"/api/v1/webapp/{cf_token}/conversations?end_user_id=chat_u1")
+        assert len(convs.json()["data"]) == 1
+
+        msgs = client.get(f"/api/v1/webapp/{cf_token}/conversations/{conv_id}/messages?end_user_id=chat_u1")
+        assert len(msgs.json()["data"]["messages"]) == 2
+
+        ren = client.patch(
+            f"/api/v1/webapp/{cf_token}/conversations/{conv_id}?end_user_id=chat_u1",
+            json={"title": "重命名会话"},
+        )
+        assert ren.status_code == 200
+        assert ren.json()["data"]["title"] == "重命名会话"
+
+        dele = client.delete(f"/api/v1/webapp/{cf_token}/conversations/{conv_id}?end_user_id=chat_u1")
+        assert dele.status_code == 200
+    finally:
+        client.delete(f"/api/v1/workflows/{wf_id}", headers=auth(token))
+        client.delete(f"/api/v1/workflows/{cf_id}", headers=auth(token))
+
+
+

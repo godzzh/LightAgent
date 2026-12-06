@@ -10,7 +10,15 @@ from app.models.model_provider import ModelConfig, ModelProvider
 from app.models.run import AgentRun, AgentStep, LlmCallLog
 from app.models.tool import Tool
 from app.models.user import User, Workspace, WorkspaceMember
-from app.models.workflow import Workflow, WorkflowNodeRun, WorkflowRun, WorkflowVersion
+from app.models.workflow import (
+    Workflow,
+    WorkflowApiKey,
+    WorkflowConversation,
+    WorkflowMessage,
+    WorkflowNodeRun,
+    WorkflowRun,
+    WorkflowVersion,
+)
 
 __all__ = [
     "ApiKey",
@@ -32,6 +40,9 @@ __all__ = [
     "Workspace",
     "WorkspaceMember",
     "Workflow",
+    "WorkflowApiKey",
+    "WorkflowConversation",
+    "WorkflowMessage",
     "WorkflowRun",
     "WorkflowNodeRun",
     "WorkflowVersion",

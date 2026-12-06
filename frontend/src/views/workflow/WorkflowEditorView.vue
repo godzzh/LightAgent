@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { WORKFLOW_DETAIL_KEY } from './workflowContext'
 import { VueFlow } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { MiniMap } from '@vue-flow/minimap'
@@ -36,6 +37,7 @@ const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 const themeStore = useThemeStore()
+const detailCtx = inject(WORKFLOW_DETAIL_KEY, null)
 
 const workflowId = computed(() => route.params.id as string)
 const flowInstance = ref<any>(null)
@@ -55,6 +57,10 @@ const wfIcon = ref('⚡')
 const wfIconBg = ref('#EEF2FF')
 const wfStatus = ref('draft')
 const wfVersion = ref(1)
+const wfPublishedAt = ref<string | null>(null)
+const wfSiteEnabled = ref(true)
+const wfWebappPath = ref('')
+const publishNote = ref('')
 const name = ref('')
 const description = ref('')
 const features = ref<{ welcome_message?: string; opening_questions?: string[] }>({})
@@ -485,6 +491,22 @@ function buildGraph() {
   }
 }
 
+const canOpenWebApp = computed(
+  () => wfStatus.value === 'published' && wfSiteEnabled.value && Boolean(wfWebappPath.value),
+)
+
+const webAppTooltip = computed(() => {
+  if (wfStatus.value !== 'published') return '请先发布工作流后再打开 Web 应用'
+  if (!wfSiteEnabled.value) return 'Web 应用入口已在「访问入口」中停用'
+  return ''
+})
+
+function openWebApp() {
+  if (!canOpenWebApp.value || !wfWebappPath.value) return
+  publishPopover.value = false
+  window.open(`${window.location.origin}${wfWebappPath.value}`, '_blank', 'noopener,noreferrer')
+}
+
 async function save(silent = false) {
   saving.value = true
   try {
@@ -497,6 +519,11 @@ async function save(silent = false) {
       conversation_variables: convVars.value,
     })
     wfVersion.value = wf.version
+    wfStatus.value = wf.status
+    wfPublishedAt.value = wf.published_at || null
+    wfSiteEnabled.value = wf.site_enabled !== false
+    wfWebappPath.value = wf.webapp_path || ''
+    detailCtx?.updateLocalWorkflow(wf)
     lastSavedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
     if (!silent) message.success('草稿已保存')
   } finally {
@@ -513,11 +540,16 @@ async function publish() {
   publishing.value = true
   try {
     await save(true)
-    const wf = await workflowApi.publish(workflowId.value, '发布更新')
+    const noteText = publishNote.value.trim() || '发布更新'
+    const wf = await workflowApi.publish(workflowId.value, noteText)
     wfStatus.value = wf.status
     wfVersion.value = wf.version
-    publishPopover.value = false
-    message.success(`已发布 v${wf.version}`)
+    wfPublishedAt.value = wf.published_at || null
+    wfSiteEnabled.value = wf.site_enabled !== false
+    wfWebappPath.value = wf.webapp_path || ''
+    publishNote.value = ''
+    detailCtx?.updateLocalWorkflow(wf)
+    message.success(`已发布 v${wf.version}，可通过 Web 应用访问`)
   } finally {
     publishing.value = false
   }
@@ -649,6 +681,10 @@ async function load() {
     wfIconBg.value = wf.icon_bg || (wf.mode === 'chatflow' ? '#E0F2FE' : '#EEF2FF')
     wfStatus.value = wf.status || 'draft'
     wfVersion.value = wf.version || 1
+    wfPublishedAt.value = wf.published_at || null
+    wfSiteEnabled.value = wf.site_enabled !== false
+    wfWebappPath.value = wf.webapp_path || ''
+    detailCtx?.updateLocalWorkflow(wf)
     features.value = wf.features || {}
     envVars.value = wf.environment_variables || []
     convVars.value = wf.conversation_variables || []
@@ -751,16 +787,8 @@ onBeforeUnmount(() => {
 
       <!-- 1. 顶部悬浮 Header（1:1 Dify HeaderInNormal） -->
       <div class="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2">
-        <!-- 左侧：返回 + 图标 + 名称 + 模式 + 自动保存状态 -->
+        <!-- 左侧：图标 + 名称 + 模式 + 自动保存状态 -->
         <div class="pointer-events-auto flex items-center gap-2 px-2.5 h-[42px] rounded-[12px] bg-elevated/95 border border-line shadow-sm backdrop-blur-md">
-          <button
-            type="button"
-            class="w-7 h-7 rounded-[7px] flex items-center justify-center text-muted hover:text-ink hover:bg-inset"
-            title="返回工作流列表"
-            @click="router.push('/workflows')"
-          >
-            <LaIcon name="chevronLeft" :size="16" />
-          </button>
           <span
             class="w-7 h-7 rounded-[7px] flex items-center justify-center text-[15px] shrink-0"
             :style="{ background: wfIconBg }"
@@ -911,16 +939,63 @@ onBeforeUnmount(() => {
                 <LaIcon name="chevronDown" :size="14" class="ml-1" />
               </NButton>
             </template>
-            <div class="w-[248px] p-2 space-y-2.5">
+            <div class="w-[276px] p-2 space-y-2.5">
               <div>
                 <div class="text-[11.5px] text-muted">当前版本状态</div>
                 <div class="text-[13px] font-semibold text-ink mt-0.5">
                   {{ wfStatus === 'published' ? `已发布 · v${wfVersion}` : `草稿未发布 · v${wfVersion}` }}
                 </div>
+                <div v-if="wfPublishedAt" class="text-[11px] text-muted mt-0.5">
+                  最近发布：{{ formatDate(wfPublishedAt) }}
+                </div>
               </div>
+              <NInput
+                v-model:value="publishNote"
+                size="small"
+                placeholder="发布备注（可选）"
+                maxlength="80"
+              />
               <NButton type="primary" block :loading="publishing" @click="publish">
                 发布更新
               </NButton>
+              <div class="h-px bg-line" />
+              <!-- Dify 风格推荐动作：打开 Web 应用 + 访问入口 -->
+              <NTooltip :disabled="!webAppTooltip" placement="left">
+                <template #trigger>
+                  <button
+                    type="button"
+                    class="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-[8px] text-left transition-colors"
+                    :class="
+                      canOpenWebApp
+                        ? 'text-ink hover:bg-inset cursor-pointer'
+                        : 'text-muted opacity-55 cursor-not-allowed'
+                    "
+                    :disabled="!canOpenWebApp"
+                    @click="openWebApp"
+                  >
+                    <LaIcon name="globe" :size="15" class="mt-0.5 shrink-0 text-primary" />
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center justify-between text-[12.5px] font-medium">
+                        <span>打开 Web 应用</span>
+                        <LaIcon name="arrowUpRight" :size="13" class="text-muted" />
+                      </div>
+                      <div class="text-[11px] text-muted mt-0.5">在新标签页直接体验已发布应用</div>
+                    </div>
+                  </button>
+                </template>
+                {{ webAppTooltip }}
+              </NTooltip>
+              <button
+                type="button"
+                class="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-[8px] text-left text-ink hover:bg-inset transition-colors"
+                @click="publishPopover = false; router.push(`/workflows/${workflowId}/access-point`)"
+              >
+                <LaIcon name="link" :size="15" class="mt-0.5 shrink-0 text-muted" />
+                <div class="min-w-0 flex-1">
+                  <div class="text-[12.5px] font-medium">访问入口</div>
+                  <div class="text-[11px] text-muted mt-0.5">管理 Web 链接、嵌入代码与服务 API</div>
+                </div>
+              </button>
               <div class="h-px bg-line" />
               <button
                 type="button"
