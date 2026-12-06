@@ -452,6 +452,9 @@ export interface WebAppMessage {
     steps?: any[]
     duration_ms?: number
     error?: string
+    reasoning?: string
+    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+    interrupted?: boolean
   }
   created_at?: string
 }

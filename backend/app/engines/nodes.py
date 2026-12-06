@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from dataclasses import dataclass, field
@@ -170,6 +171,7 @@ class NodeContext:
     mode: str = "workflow"
     answer: Optional[str] = None
     end_outputs: Optional[dict[str, Any]] = None
+    has_streamed_text: bool = False
 
     async def send(self, event: str, data: dict) -> None:
         if self.emit:
@@ -274,7 +276,10 @@ async def run_llm(node: dict, ctx: NodeContext) -> dict:
     ):
         if ev["type"] == "token":
             text_parts.append(ev["content"])
-            await ctx.send("node_token", {"node_id": node["id"], "content": ev["content"]})
+            ctx.has_streamed_text = True
+            await ctx.send("node_token", {"node_id": node["id"], "node_type": "llm", "content": ev["content"]})
+        elif ev["type"] == "reasoning":
+            await ctx.send("node_reasoning", {"node_id": node["id"], "node_type": "llm", "content": ev["content"]})
         elif ev["type"] == "usage":
             usage = Usage(**ev["usage"])
     ctx.usage.add(usage)
@@ -530,6 +535,16 @@ async def run_answer(node: dict, ctx: NodeContext) -> dict:
     text = render_template(str(template), ctx.variables, strict=False, keep_unknown=False)
     if not text and data.get("value"):
         text = str(ctx.resolve(data.get("value")))
+    if text and not ctx.has_streamed_text and ctx.emit is not None:
+        chunk_size = 16
+        for i in range(0, len(text), chunk_size):
+            await ctx.send(
+                "node_token",
+                {"node_id": node["id"], "node_type": "answer", "content": text[i : i + chunk_size]},
+            )
+            if i + chunk_size < len(text):
+                await asyncio.sleep(0.012)
+        ctx.has_streamed_text = True
     ctx.answer = text
     return {"answer": text}
 

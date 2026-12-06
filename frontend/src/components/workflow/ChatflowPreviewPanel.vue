@@ -88,14 +88,14 @@ async function sendText(text?: string) {
     .map((m) => ({ role: m.role, content: m.content }))
 
   messages.value.push({ id: `u_${Date.now()}`, role: 'user', content: q })
-  const assistantMsg: PreviewMsg = {
+  const assistantMsg = reactive<PreviewMsg>({
     id: `a_${Date.now()}`,
     role: 'assistant',
     content: '',
     streaming: true,
     steps: [],
     stepsOpen: false,
-  }
+  })
   messages.value.push(assistantMsg)
   scrollToBottom()
 

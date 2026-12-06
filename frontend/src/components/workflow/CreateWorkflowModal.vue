@@ -8,6 +8,7 @@ import type { Workflow, WorkflowMode } from '@/types'
 const props = defineProps<{
   show: boolean
   defaultMode?: WorkflowMode
+  defaultTab?: 'blank' | 'template'
 }>()
 
 const emit = defineEmits<{
@@ -41,7 +42,7 @@ watch(
   () => props.show,
   (open) => {
     if (open) {
-      tab.value = 'blank'
+      tab.value = props.defaultTab || 'blank'
       const m = props.defaultMode || 'chatflow'
       form.mode = m
       form.name = ''

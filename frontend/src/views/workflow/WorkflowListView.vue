@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NButton, NDropdown, NInput, NSpin, useDialog, useMessage } from 'naive-ui'
+import { NDropdown, NInput, NSpin, useDialog, useMessage } from 'naive-ui'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import StatusTag from '@/components/common/StatusTag.vue'
 import LaIcon from '@/components/common/LaIcon.vue'
 import CreateWorkflowModal from '@/components/workflow/CreateWorkflowModal.vue'
 import { workflowApi } from '@/api/workflows'
 import type { Workflow, WorkflowMode } from '@/types'
-import { formatDate } from '@/utils/format'
+import { formatDate, formatNumber } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -22,6 +21,7 @@ const keyword = ref('')
 const modeFilter = ref<'all' | WorkflowMode>('all')
 const showCreate = ref(false)
 const createDefaultMode = ref<WorkflowMode>('chatflow')
+const createDefaultTab = ref<'blank' | 'template'>('blank')
 const dslInput = ref<HTMLInputElement | null>(null)
 
 const filteredRows = computed(() => {
@@ -44,8 +44,9 @@ async function load() {
   }
 }
 
-function openCreate(mode: WorkflowMode = 'chatflow') {
+function openCreate(mode: WorkflowMode = 'chatflow', tab: 'blank' | 'template' = 'blank') {
   createDefaultMode.value = mode
+  createDefaultTab.value = tab
   showCreate.value = true
 }
 
@@ -156,19 +157,8 @@ onMounted(async () => {
 
 <template>
   <div class="la-page">
-    <PageHeader title="工作流" subtitle="可视化编排对话工作流 (Chatflow) 与编排工作流 (Workflow)">
-      <template #actions>
-        <NButton @click="dslInput?.click()">
-          <template #icon><LaIcon name="upload" :size="14" /></template>
-          导入 DSL
-        </NButton>
-        <input ref="dslInput" type="file" accept=".json" class="hidden" @change="onImportDsl" />
-        <NButton type="primary" @click="openCreate('chatflow')">
-          <template #icon><LaIcon name="plus" :size="14" /></template>
-          创建工作流
-        </NButton>
-      </template>
-    </PageHeader>
+    <PageHeader title="工作流" subtitle="可视化编排对话工作流 (Chatflow) 与编排工作流 (Workflow)" />
+    <input ref="dslInput" type="file" accept=".json" class="hidden" @change="onImportDsl" />
 
     <!-- Dify 风格筛选栏 -->
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -205,38 +195,32 @@ onMounted(async () => {
 
     <div v-if="loading" class="la-card p-12 flex justify-center"><NSpin /></div>
 
-    <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-      <!-- Dify 首格：快速创建卡片 -->
-      <div class="la-card p-4 flex flex-col justify-between min-h-[156px] bg-subtle/40 border-dashed">
-        <div>
-          <div class="text-[12.5px] font-semibold text-ink-2 mb-2.5">创建工作流</div>
-          <div class="space-y-1.5">
-            <button
-              type="button"
-              class="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-[13px] text-ink hover:bg-elevated border border-transparent hover:border-line transition-[background-color,border-color] duration-150"
-              @click="openCreate('chatflow')"
-            >
-              <LaIcon name="chatSmile" :size="15" class="text-primary" />
-              <span>新建对话工作流 (Chatflow)</span>
-            </button>
-            <button
-              type="button"
-              class="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-[13px] text-ink hover:bg-elevated border border-transparent hover:border-line transition-[background-color,border-color] duration-150"
-              @click="openCreate('workflow')"
-            >
-              <LaIcon name="flow" :size="15" style="color: #6172f3" />
-              <span>新建编排工作流 (Workflow)</span>
-            </button>
+    <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <!-- 首格：创建工作流卡片 -->
+      <div class="la-create-card">
+        <button type="button" class="la-create-card__main" @click="openCreate('chatflow', 'blank')">
+          <span class="la-create-card__icon">
+            <LaIcon name="plus" :size="20" />
+          </span>
+          <div class="min-w-0 flex-1">
+            <div class="text-[15px] font-semibold text-ink tracking-tight">创建工作流</div>
+            <div class="text-[12.5px] text-muted mt-1 leading-[1.55]">
+              从空白画布或模板快速编排 AI 工作流
+            </div>
           </div>
-        </div>
-        <div class="pt-2.5 mt-2 border-t border-line">
+        </button>
+        <div class="la-create-card__footer">
+          <button type="button" class="la-create-card__action" @click="dslInput?.click()">
+            <LaIcon name="upload" :size="13.5" />
+            <span>导入 DSL</span>
+          </button>
           <button
             type="button"
-            class="inline-flex items-center gap-1.5 text-[12px] text-muted hover:text-primary"
-            @click="dslInput?.click()"
+            class="la-create-card__action text-muted"
+            @click="openCreate('chatflow', 'template')"
           >
-            <LaIcon name="upload" :size="13" />
-            导入 DSL 文件
+            <LaIcon name="sparkles" :size="13.5" />
+            <span>从模板创建</span>
           </button>
         </div>
       </div>
@@ -245,38 +229,54 @@ onMounted(async () => {
       <div
         v-for="wf in filteredRows"
         :key="wf.id"
-        class="la-card p-4 min-h-[156px] flex flex-col justify-between hover:border-primary/45 hover:shadow-card transition-[border-color,box-shadow] duration-150 cursor-pointer group"
+        tabindex="0"
+        role="button"
+        class="la-resource-card group"
         @click="router.push(`/workflows/${wf.id}`)"
+        @keydown.enter.self="router.push(`/workflows/${wf.id}`)"
+        @keydown.space.self.prevent="router.push(`/workflows/${wf.id}`)"
       >
-        <div>
-          <div class="flex items-start gap-3">
+        <div class="p-5 pb-4 flex-1 flex flex-col">
+          <div class="flex items-start gap-3.5">
             <span
-              class="w-10 h-10 rounded-[10px] shrink-0 flex items-center justify-center text-[19px] border border-black/5"
+              class="la-resource-card__icon"
               :style="{ background: wf.icon_bg || (wf.mode === 'chatflow' ? '#E0F2FE' : '#EEF2FF') }"
             >
               {{ wf.icon || (wf.mode === 'chatflow' ? '💬' : '⚡') }}
             </span>
             <div class="min-w-0 flex-1">
-              <div class="text-[14px] font-semibold text-ink truncate">{{ wf.name }}</div>
-              <div class="flex items-center gap-1.5 mt-0.5">
+              <div
+                class="text-[15px] font-semibold text-ink tracking-tight leading-[1.35] truncate group-hover:text-primary transition-colors duration-150"
+                :title="wf.name"
+              >
+                {{ wf.name }}
+              </div>
+              <div class="flex items-center gap-1.5 mt-1 text-[12px]">
                 <span
-                  class="text-[10.5px] font-medium px-1.5 py-0.5 rounded"
-                  :style="
-                    wf.mode === 'chatflow'
-                      ? { background: 'var(--la-info-bg)', color: 'var(--la-info-text)' }
-                      : { background: 'rgba(97,114,243,0.12)', color: '#6172F3' }
-                  "
+                  class="inline-flex items-center gap-1 font-medium shrink-0"
+                  :class="wf.mode === 'chatflow' ? 'la-mode-chatflow' : 'la-mode-workflow'"
                 >
-                  {{ wf.mode === 'chatflow' ? '对话工作流' : '编排工作流' }}
+                  <LaIcon :name="wf.mode === 'chatflow' ? 'chatSmile' : 'flow'" :size="12.5" />
+                  <span>{{ wf.mode === 'chatflow' ? '对话工作流' : '编排工作流' }}</span>
                 </span>
-                <StatusTag :status="wf.status" />
+                <span class="text-muted/50">·</span>
+                <span
+                  class="inline-flex items-center gap-1.5 shrink-0"
+                  :style="{ color: wf.status === 'published' ? 'var(--la-success-text)' : 'var(--la-text-3)' }"
+                >
+                  <span
+                    class="w-1.5 h-1.5 rounded-full"
+                    :style="{ background: wf.status === 'published' ? 'var(--la-success-text)' : 'var(--la-text-3)' }"
+                  />
+                  <span>{{ wf.status === 'published' ? '已发布' : '未发布' }}</span>
+                </span>
               </div>
             </div>
-            <div @click.stop>
+            <div @click.stop @keydown.stop>
               <NDropdown :options="cardOptions(wf)" trigger="click" @select="(k: string) => onCardAction(k, wf)">
                 <button
                   type="button"
-                  class="w-7 h-7 rounded-md flex items-center justify-center text-muted hover:bg-inset hover:text-ink"
+                  class="w-7 h-7 rounded-[7px] flex items-center justify-center text-muted opacity-75 group-hover:opacity-100 focus-within:opacity-100 hover:bg-inset hover:text-ink"
                   aria-label="更多操作"
                 >
                   <LaIcon name="more" :size="15" />
@@ -285,15 +285,25 @@ onMounted(async () => {
             </div>
           </div>
 
-          <div class="text-[12.5px] text-muted line-clamp-2 mt-3 leading-[1.5]">
+          <div
+            class="mt-3.5 text-[13px] leading-[1.6] line-clamp-2 min-h-[41px]"
+            :class="wf.description ? 'text-ink-2' : 'text-muted/75'"
+          >
             {{ wf.description || '点击进入画布可视化编排节点、调试预览与发布版本' }}
           </div>
         </div>
 
-        <div class="flex items-center justify-between mt-3 pt-3 border-t border-line text-[11.5px] text-muted">
-          <span>{{ wf.graph?.node_count ?? wf.graph?.nodes?.length ?? 0 }} 节点 · v{{ wf.version }}</span>
-          <span>运行 {{ wf.run_count || 0 }} 次</span>
-          <span>{{ formatDate(wf.updated_at, false) }}</span>
+        <div class="la-resource-card__footer">
+          <span class="inline-flex items-center gap-1">
+            <LaIcon name="flow" :size="13" class="opacity-75" />
+            <span>{{ wf.graph?.node_count ?? wf.graph?.nodes?.length ?? 0 }} 节点</span>
+          </span>
+          <span class="inline-flex items-center gap-1">
+            <LaIcon name="play" :size="13" class="opacity-75" />
+            <span>{{ formatNumber(wf.run_count) }} 运行</span>
+          </span>
+          <span>v{{ wf.version }}</span>
+          <span class="ml-auto">{{ formatDate(wf.updated_at, false) }}</span>
         </div>
       </div>
     </div>
@@ -310,6 +320,7 @@ onMounted(async () => {
     <CreateWorkflowModal
       v-model:show="showCreate"
       :default-mode="createDefaultMode"
+      :default-tab="createDefaultTab"
       @created="onCreated"
     />
   </div>

@@ -87,15 +87,20 @@ onMounted(refreshWorkflow)
   <div class="h-full flex bg-elevated overflow-hidden">
     <!-- Dify 风格工作流二级侧栏（编排 / 访问入口 / 日志 / 监测） -->
     <aside
-      class="shrink-0 h-full border-r border-line bg-subtle/45 flex flex-col transition-[width] duration-200 select-none"
+      class="shrink-0 h-full border-r border-line bg-subtle/45 flex flex-col transition-[width] duration-200 select-none overflow-hidden"
       :class="sidebarCollapsed ? 'w-[64px]' : 'w-[220px]'"
     >
       <!-- 顶部返回与折叠 -->
-      <div class="p-3 border-b border-line flex items-center justify-between gap-2">
+      <div
+        class="border-b border-line flex items-center"
+        :class="sidebarCollapsed ? 'flex-col justify-center gap-1.5 py-2.5 px-2' : 'justify-between gap-2 p-3'"
+      >
         <button
           type="button"
-          class="flex items-center gap-2 min-w-0 text-left text-muted hover:text-primary transition-colors"
+          class="flex items-center min-w-0 text-left text-muted hover:text-primary transition-colors"
+          :class="sidebarCollapsed ? 'justify-center' : 'gap-2'"
           title="返回工作流列表"
+          aria-label="返回工作流列表"
           @click="router.push('/workflows')"
         >
           <span class="w-7 h-7 rounded-[7px] bg-elevated border border-line flex items-center justify-center shrink-0">
@@ -105,8 +110,9 @@ onMounted(refreshWorkflow)
         </button>
         <button
           type="button"
-          class="w-7 h-7 rounded-[7px] flex items-center justify-center text-muted hover:text-ink hover:bg-inset shrink-0"
+          class="w-7 h-7 rounded-[7px] flex items-center justify-center text-muted hover:text-ink hover:bg-inset transition-colors shrink-0"
           :title="sidebarCollapsed ? '展开菜单' : '收起菜单'"
+          :aria-label="sidebarCollapsed ? '展开菜单' : '收起菜单'"
           @click="toggleSidebar"
         >
           <LaIcon name="sidebar" :size="15" />
@@ -114,13 +120,14 @@ onMounted(refreshWorkflow)
       </div>
 
       <!-- 工作流应用信息摘要 -->
-      <div v-if="workflow" class="p-3 border-b border-line">
-        <div class="flex items-center gap-2.5">
+      <div v-if="workflow" class="border-b border-line" :class="sidebarCollapsed ? 'py-2.5 px-2' : 'p-3'">
+        <div class="flex items-center" :class="sidebarCollapsed ? 'justify-center' : 'gap-2.5'">
           <span
             class="w-9 h-9 rounded-[9px] shrink-0 flex items-center justify-center text-[18px] border border-black/5"
             :style="{
               background: workflow.icon_bg || (workflow.mode === 'chatflow' ? '#E0F2FE' : '#EEF2FF'),
             }"
+            :title="sidebarCollapsed ? workflow.name : undefined"
           >
             {{ workflow.icon || (workflow.mode === 'chatflow' ? '💬' : '⚡') }}
           </span>
@@ -148,12 +155,13 @@ onMounted(refreshWorkflow)
       <nav class="p-2 space-y-1 flex-1 overflow-y-auto" aria-label="工作流功能菜单">
         <button
           type="button"
-          class="w-full flex items-center gap-2.5 px-2.5 h-9 rounded-[8px] text-[13px] font-medium transition-colors duration-150"
-          :class="
+          class="w-full flex items-center h-9 rounded-[8px] text-[13px] font-medium transition-colors duration-150"
+          :class="[
+            sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
             activeMenu === 'workflow'
               ? 'bg-primary/10 text-primary font-semibold'
-              : 'text-ink-2 hover:bg-inset hover:text-ink'
-          "
+              : 'text-ink-2 hover:bg-inset hover:text-ink',
+          ]"
           :title="sidebarCollapsed ? '编排' : undefined"
           @click="goMenu('workflow')"
         >
@@ -163,12 +171,13 @@ onMounted(refreshWorkflow)
 
         <button
           type="button"
-          class="w-full flex items-center gap-2.5 px-2.5 h-9 rounded-[8px] text-[13px] font-medium transition-colors duration-150"
-          :class="
+          class="w-full flex items-center h-9 rounded-[8px] text-[13px] font-medium transition-colors duration-150"
+          :class="[
+            sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
             activeMenu === 'access-point'
               ? 'bg-primary/10 text-primary font-semibold'
-              : 'text-ink-2 hover:bg-inset hover:text-ink'
-          "
+              : 'text-ink-2 hover:bg-inset hover:text-ink',
+          ]"
           :title="sidebarCollapsed ? '访问入口' : undefined"
           @click="goMenu('access-point')"
         >
@@ -180,12 +189,13 @@ onMounted(refreshWorkflow)
 
         <button
           type="button"
-          class="w-full flex items-center gap-2.5 px-2.5 h-9 rounded-[8px] text-[13px] font-medium transition-colors duration-150"
-          :class="
+          class="w-full flex items-center h-9 rounded-[8px] text-[13px] font-medium transition-colors duration-150"
+          :class="[
+            sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
             activeMenu === 'logs'
               ? 'bg-primary/10 text-primary font-semibold'
-              : 'text-ink-2 hover:bg-inset hover:text-ink'
-          "
+              : 'text-ink-2 hover:bg-inset hover:text-ink',
+          ]"
           :title="sidebarCollapsed ? '日志' : undefined"
           @click="goMenu('logs')"
         >
@@ -195,12 +205,13 @@ onMounted(refreshWorkflow)
 
         <button
           type="button"
-          class="w-full flex items-center gap-2.5 px-2.5 h-9 rounded-[8px] text-[13px] font-medium transition-colors duration-150"
-          :class="
+          class="w-full flex items-center h-9 rounded-[8px] text-[13px] font-medium transition-colors duration-150"
+          :class="[
+            sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
             activeMenu === 'overview'
               ? 'bg-primary/10 text-primary font-semibold'
-              : 'text-ink-2 hover:bg-inset hover:text-ink'
-          "
+              : 'text-ink-2 hover:bg-inset hover:text-ink',
+          ]"
           :title="sidebarCollapsed ? '监测' : undefined"
           @click="goMenu('overview')"
         >
@@ -215,12 +226,15 @@ onMounted(refreshWorkflow)
           <template #trigger>
             <button
               type="button"
-              class="w-full flex items-center justify-center gap-2 h-8 px-2.5 rounded-[8px] text-[12.5px] font-medium border transition-colors"
-              :class="
+              class="w-full flex items-center justify-center h-8 rounded-[8px] text-[12.5px] font-medium border transition-colors"
+              :class="[
+                sidebarCollapsed ? 'px-0' : 'gap-2 px-2.5',
                 canOpenWebApp
                   ? 'border-line bg-elevated text-ink hover:border-primary/50 hover:text-primary cursor-pointer'
-                  : 'border-line/60 bg-inset/60 text-muted opacity-65 cursor-not-allowed'
-              "
+                  : 'border-line/60 bg-inset/60 text-muted opacity-65 cursor-not-allowed',
+              ]"
+              :title="sidebarCollapsed && canOpenWebApp ? '打开 Web 应用' : undefined"
+              aria-label="打开 Web 应用"
               :disabled="!canOpenWebApp"
               @click="openWebApp"
             >

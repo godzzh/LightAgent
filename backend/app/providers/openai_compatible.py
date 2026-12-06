@@ -148,6 +148,9 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                     choice = chunk.choices[0]
                     finish_reason = choice.finish_reason or finish_reason
                     delta = choice.delta
+                    reasoning = getattr(delta, "reasoning_content", None)
+                    if reasoning:
+                        yield {"type": "reasoning", "content": reasoning}
                     if getattr(delta, "content", None):
                         yield {"type": "token", "content": delta.content}
                     for tc in getattr(delta, "tool_calls", None) or []:

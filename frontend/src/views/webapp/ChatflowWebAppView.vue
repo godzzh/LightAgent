@@ -7,8 +7,8 @@ import LaIcon from '@/components/common/LaIcon.vue'
 import { getOrCreateWebAppUserId, webappApi } from '@/api/webapp'
 import type { WebAppConversation, WebAppMeta } from '@/types'
 import { useThemeStore } from '@/stores/theme'
-import { formatDuration } from '@/utils/format'
-import { renderMarkdown } from '@/utils/markdown'
+import { formatDuration, formatNumber } from '@/utils/format'
+import { handleMarkdownCopyClick, renderMarkdown } from '@/utils/markdown'
 
 interface StepTrace {
   node_id: string
@@ -23,11 +23,16 @@ interface ChatMsg {
   id: string
   role: 'user' | 'assistant'
   content: string
+  reasoning?: string
+  reasoningOpen?: boolean
   streaming?: boolean
+  interrupted?: boolean
   error?: string
   steps?: StepTrace[]
   stepsOpen?: boolean
   duration_ms?: number
+  usage?: { total_tokens?: number }
+  created_at?: string
 }
 
 const route = useRoute()
@@ -54,9 +59,16 @@ const msgLoading = ref(false)
 const showInputsPanel = ref(false)
 const userInputs = reactive<Record<string, any>>({})
 const draft = ref('')
+const composing = ref(false)
 const sending = ref(false)
+const copiedMsgId = ref('')
+
 const listRef = ref<HTMLDivElement | null>(null)
+const inputElRef = ref<HTMLTextAreaElement | null>(null)
+const isNearBottom = ref(true)
+const showScrollBottomBtn = ref(false)
 let streamHandle: { abort: () => void } | null = null
+let scrollRaf = 0
 
 const displayTitle = computed(() => meta.value?.site_config?.title || meta.value?.name || '对话应用')
 const displayDesc = computed(() => meta.value?.site_config?.description || meta.value?.description || '')
@@ -68,11 +80,67 @@ const welcomeMessage = computed(
 const openingQuestions = computed(() => (meta.value?.features?.opening_questions || []).filter(Boolean))
 const activeConversation = computed(() => conversations.value.find((c) => c.id === activeConvId.value) || null)
 
-function scrollToBottom() {
-  nextTick(() => {
-    if (listRef.value) listRef.value.scrollTop = listRef.value.scrollHeight
+const groupedConversations = computed(() => {
+  const now = new Date()
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const startOfYesterday = startOfToday - 86400000
+  const startOf7Days = startOfToday - 6 * 86400000
+
+  const groups: { label: string; items: WebAppConversation[] }[] = [
+    { label: '今天', items: [] },
+    { label: '昨天', items: [] },
+    { label: '近 7 天', items: [] },
+    { label: '更早', items: [] },
+  ]
+
+  for (const conv of conversations.value) {
+    const raw = conv.updated_at || conv.created_at || ''
+    const ts = raw ? new Date(raw.endsWith('Z') ? raw : `${raw}Z`).getTime() : 0
+    if (ts >= startOfToday) groups[0].items.push(conv)
+    else if (ts >= startOfYesterday) groups[1].items.push(conv)
+    else if (ts >= startOf7Days) groups[2].items.push(conv)
+    else groups[3].items.push(conv)
+  }
+
+  return groups.filter((g) => g.items.length > 0)
+})
+
+function onListScroll() {
+  const el = listRef.value
+  if (!el) return
+  const dist = el.scrollHeight - el.scrollTop - el.clientHeight
+  isNearBottom.value = dist <= 90
+  showScrollBottomBtn.value = dist > 160 && messages.value.length > 0
+}
+
+function scrollToBottom(force = false, smooth = false) {
+  if (!force && !isNearBottom.value) return
+  if (scrollRaf) cancelAnimationFrame(scrollRaf)
+  scrollRaf = requestAnimationFrame(() => {
+    nextTick(() => {
+      const el = listRef.value
+      if (!el) return
+      if (smooth) {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+      } else {
+        el.scrollTop = el.scrollHeight
+      }
+      isNearBottom.value = true
+      showScrollBottomBtn.value = false
+    })
   })
 }
+
+function adjustTextareaHeight() {
+  const el = inputElRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+}
+
+watch(draft, () => {
+  nextTick(adjustTextareaHeight)
+})
 
 function initInputs() {
   for (const p of extraParams.value) {
@@ -95,16 +163,23 @@ async function selectConversation(convId: string) {
   try {
     const res = await webappApi.messages(siteToken.value, convId, endUserId.value)
     convVariables.value = res.conversation.conversation_variables || {}
-    messages.value = res.messages.map((m) => ({
-      id: m.id,
-      role: m.role,
-      content: m.content,
-      steps: m.meta?.steps || [],
-      stepsOpen: false,
-      duration_ms: m.meta?.duration_ms,
-      error: m.meta?.error,
-    }))
-    scrollToBottom()
+    messages.value = res.messages.map((m) =>
+      reactive<ChatMsg>({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        reasoning: m.meta?.reasoning || '',
+        reasoningOpen: false,
+        steps: m.meta?.steps || [],
+        stepsOpen: false,
+        duration_ms: m.meta?.duration_ms,
+        usage: m.meta?.usage,
+        error: m.meta?.error,
+        interrupted: m.meta?.interrupted,
+        created_at: m.created_at,
+      }),
+    )
+    scrollToBottom(true)
   } finally {
     msgLoading.value = false
   }
@@ -117,19 +192,8 @@ function startNewChat() {
   convVariables.value = {}
   messages.value = []
   mobileDrawer.value = false
-}
-
-function promptRename(conv: WebAppConversation) {
-  let titleInput = conv.title
-  dialog.create({
-    title: '重命名对话',
-    content: () =>
-      // 使用原生回调配合 NaiveUI NInput，简洁可靠
-      null,
-    positiveText: '保存',
-    negativeText: '取消',
-  })
-  void titleInput
+  showScrollBottomBtn.value = false
+  nextTick(() => inputElRef.value?.focus())
 }
 
 const renameModalOpen = ref(false)
@@ -159,7 +223,7 @@ async function confirmRename() {
 function removeConversation(conv: WebAppConversation) {
   dialog.warning({
     title: '删除对话',
-    content: `确定删除「${conv.title}」吗？`,
+    content: `确定删除「${conv.title}」吗？删除后不可恢复。`,
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: async () => {
@@ -171,32 +235,30 @@ function removeConversation(conv: WebAppConversation) {
   })
 }
 
-async function sendText(preset?: string) {
-  const q = (preset ?? draft.value).trim()
-  if (!q || sending.value) return
-  draft.value = ''
-
-  const history = messages.value
-    .filter((m) => !m.error && m.content)
-    .map((m) => ({ role: m.role, content: m.content }))
-
-  messages.value.push({ id: `u_${Date.now()}`, role: 'user', content: q })
-  const assistantMsg: ChatMsg = {
+function startAssistantStream(
+  q: string,
+  history: { role: string; content: string }[],
+) {
+  const assistantMsg = reactive<ChatMsg>({
     id: `a_${Date.now()}`,
     role: 'assistant',
     content: '',
+    reasoning: '',
+    reasoningOpen: true,
     streaming: true,
     steps: [],
     stepsOpen: false,
-  }
+  })
   messages.value.push(assistantMsg)
-  scrollToBottom()
+  scrollToBottom(true)
 
   sending.value = true
   const inputs: Record<string, any> = { query: q }
   for (const p of extraParams.value) {
     inputs[p.name] = userInputs[p.name]
   }
+
+  let activeTokenNodeId = ''
 
   streamHandle = webappApi.runStream(
     siteToken.value,
@@ -216,13 +278,30 @@ async function sendText(preset?: string) {
             activeConvId.value = d.conversation_id
           }
         } else if (ev.event === 'node_started') {
-          assistantMsg.steps?.push({
-            node_id: d.node_id,
-            node_type: d.node_type || 'llm',
-            title: d.title || d.node_id,
-            status: 'running',
-          })
+          const exists = assistantMsg.steps?.some((s) => s.node_id === d.node_id)
+          if (!exists) {
+            assistantMsg.steps?.push({
+              node_id: d.node_id,
+              node_type: d.node_type || 'llm',
+              title: d.title || d.node_id,
+              status: 'running',
+            })
+          }
+        } else if (ev.event === 'node_reasoning') {
+          assistantMsg.reasoning = `${assistantMsg.reasoning || ''}${d.content || ''}`
+          scrollToBottom()
         } else if (ev.event === 'node_token') {
+          const nodeId = String(d.node_id || '')
+          if (
+            d.node_type === 'llm' &&
+            activeTokenNodeId &&
+            nodeId &&
+            activeTokenNodeId !== nodeId &&
+            assistantMsg.content
+          ) {
+            assistantMsg.content += '\n\n'
+          }
+          if (nodeId) activeTokenNodeId = nodeId
           assistantMsg.content += d.content || ''
           scrollToBottom()
         } else if (ev.event === 'node_completed') {
@@ -231,8 +310,14 @@ async function sendText(preset?: string) {
             st.status = 'succeeded'
             st.duration_ms = d.duration_ms
           }
-          if (d.node_type === 'answer' && d.outputs?.answer && !assistantMsg.content) {
+          if (
+            d.node_type === 'answer' &&
+            typeof d.outputs?.answer === 'string' &&
+            d.outputs.answer.trim() &&
+            d.outputs.answer !== assistantMsg.content
+          ) {
             assistantMsg.content = d.outputs.answer
+            scrollToBottom()
           }
         } else if (ev.event === 'node_failed') {
           const st = assistantMsg.steps?.find((s) => s.node_id === d.node_id)
@@ -243,6 +328,7 @@ async function sendText(preset?: string) {
         } else if (ev.event === 'run_completed') {
           assistantMsg.streaming = false
           assistantMsg.duration_ms = d.duration_ms
+          assistantMsg.usage = d.usage
           if (d.conversation_id) activeConvId.value = d.conversation_id
           if (!assistantMsg.content) {
             assistantMsg.content = d.answer || d.outputs?.answer || JSON.stringify(d.outputs || {})
@@ -269,22 +355,74 @@ async function sendText(preset?: string) {
   )
 }
 
+function sendText(preset?: string) {
+  const q = (preset ?? draft.value).trim()
+  if (!q || sending.value) return
+  draft.value = ''
+  nextTick(adjustTextareaHeight)
+
+  const history = messages.value
+    .filter((m) => !m.error && m.content)
+    .map((m) => ({ role: m.role, content: m.content }))
+
+  messages.value.push({ id: `u_${Date.now()}`, role: 'user', content: q })
+  startAssistantStream(q, history)
+}
+
+function regenerateMessage(msgIndex: number) {
+  if (sending.value) return
+  let userIdx = -1
+  for (let i = msgIndex - 1; i >= 0; i--) {
+    if (messages.value[i].role === 'user') {
+      userIdx = i
+      break
+    }
+  }
+  if (userIdx === -1) return
+  const q = messages.value[userIdx].content
+  const history = messages.value
+    .slice(0, userIdx)
+    .filter((m) => !m.error && m.content)
+    .map((m) => ({ role: m.role, content: m.content }))
+
+  messages.value.splice(msgIndex, 1)
+  startAssistantStream(q, history)
+}
+
 function stopSending() {
   streamHandle?.abort()
+  const last = messages.value[messages.value.length - 1]
+  if (last && last.role === 'assistant' && last.streaming) {
+    last.streaming = false
+    last.interrupted = true
+  }
   sending.value = false
 }
 
 function onInputKeydown(e: KeyboardEvent) {
+  if (e.isComposing || composing.value) return
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
     sendText()
   }
 }
 
-async function copyMessage(content: string) {
-  if (!content) return
-  await navigator.clipboard.writeText(content)
-  message.success('已复制内容')
+async function copyMessage(msg: ChatMsg) {
+  if (!msg.content) return
+  await navigator.clipboard.writeText(msg.content)
+  copiedMsgId.value = msg.id
+  message.success('已复制回复内容')
+  window.setTimeout(() => {
+    if (copiedMsgId.value === msg.id) copiedMsgId.value = ''
+  }, 1500)
+}
+
+function onMarkdownClick(e: MouseEvent) {
+  handleMarkdownCopyClick(e, () => message.success('已复制代码'))
+}
+
+function activeRunningStep(msg: ChatMsg): StepTrace | undefined {
+  return msg.steps?.find((s) => s.status === 'running')
 }
 
 async function initMeta() {
@@ -309,112 +447,128 @@ async function initMeta() {
 
 watch(siteToken, initMeta)
 onMounted(initMeta)
-onBeforeUnmount(() => streamHandle?.abort())
-void promptRename
+onBeforeUnmount(() => {
+  streamHandle?.abort()
+  if (scrollRaf) cancelAnimationFrame(scrollRaf)
+})
 </script>
 
 <template>
   <div class="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
-    <div v-if="loading" class="flex-1 flex items-center justify-center"><NSpin size="large" /></div>
+    <!-- 加载态 -->
+    <div v-if="loading" class="flex-1 flex flex-col items-center justify-center gap-3">
+      <NSpin size="large" />
+      <span class="text-[13px] text-muted">正在加载应用…</span>
+    </div>
 
+    <!-- 异常状态页 -->
     <div v-else-if="loadError" class="flex-1 flex items-center justify-center p-6">
-      <div class="la-card max-w-[440px] w-full p-8 text-center space-y-3">
+      <div class="la-card max-w-[440px] w-full p-8 text-center space-y-4">
         <div class="w-12 h-12 rounded-2xl bg-inset mx-auto flex items-center justify-center text-muted">
           <LaIcon name="warn" :size="24" />
         </div>
-        <h1 class="text-[17px] font-semibold text-ink m-0">无法访问该 Web 应用</h1>
-        <p class="text-[13px] text-muted m-0">{{ loadError }}</p>
+        <div class="space-y-1.5">
+          <h1 class="text-[18px] font-semibold text-ink m-0">无法访问该 Web 应用</h1>
+          <p class="text-[13.5px] text-muted m-0">{{ loadError }}</p>
+        </div>
+        <NButton size="small" @click="initMeta">
+          <template #icon><LaIcon name="refresh" :size="14" /></template>
+          重新加载
+        </NButton>
       </div>
     </div>
 
     <template v-else-if="meta">
       <!-- 左侧历史会话栏 -->
       <aside
-        class="shrink-0 h-full border-r border-line bg-elevated flex flex-col transition-[width] duration-200 z-30"
+        class="shrink-0 h-full border-r border-line bg-elevated flex flex-col z-30 transition-[width,transform] duration-200 ease-ios"
         :class="[
-          sidebarCollapsed ? 'w-[68px]' : 'w-[260px]',
-          mobileDrawer ? 'fixed inset-y-0 left-0 !w-[260px]' : 'hidden md:flex',
+          sidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-[268px]',
+          mobileDrawer ? 'fixed inset-y-0 left-0 w-[272px] shadow-float' : 'hidden md:flex',
         ]"
       >
-        <div class="p-3.5 border-b border-line flex items-center justify-between gap-2">
+        <!-- 应用品牌头 -->
+        <div class="h-[56px] shrink-0 px-3.5 border-b border-line flex items-center justify-between gap-2">
           <div class="flex items-center gap-2.5 min-w-0">
             <span
-              class="w-9 h-9 rounded-[10px] shrink-0 flex items-center justify-center text-[18px] border border-black/5"
+              class="w-8 h-8 rounded-[9px] shrink-0 flex items-center justify-center text-[17px] border border-black/5 shadow-[inset_0_1px_0_rgba(255,255,255,0.4)]"
               :style="{ background: meta.icon_bg || '#E0F2FE' }"
             >
               {{ meta.icon || '💬' }}
             </span>
-            <span v-if="!sidebarCollapsed || mobileDrawer" class="text-[14px] font-semibold text-ink truncate">
-              {{ displayTitle }}
-            </span>
+            <span class="text-[14px] font-semibold text-ink truncate">{{ displayTitle }}</span>
           </div>
           <button
             type="button"
             class="hidden md:flex w-7 h-7 rounded-[7px] items-center justify-center text-muted hover:text-ink hover:bg-inset shrink-0"
-            @click="sidebarCollapsed = !sidebarCollapsed"
+            title="收起侧栏"
+            @click="sidebarCollapsed = true"
           >
             <LaIcon name="sidebar" :size="15" />
           </button>
         </div>
 
-        <div class="p-2.5">
-          <NButton type="primary" dashed block @click="startNewChat">
-            <template #icon><LaIcon name="plus" :size="14" /></template>
-            <span v-if="!sidebarCollapsed || mobileDrawer">开启新对话</span>
-          </NButton>
+        <!-- 新建对话按钮 -->
+        <div class="p-3">
+          <button
+            type="button"
+            class="w-full h-9 px-3 rounded-[9px] border border-line bg-subtle hover:bg-inset hover:border-primary/40 text-ink text-[13px] font-medium flex items-center justify-center gap-2"
+            @click="startNewChat"
+          >
+            <LaIcon name="plus" :size="15" class="text-primary" />
+            <span>开启新对话</span>
+          </button>
         </div>
 
-        <!-- 会话列表 -->
-        <div class="flex-1 min-h-0 overflow-y-auto px-2 pb-2 space-y-1">
-          <div
-            v-for="conv in conversations"
-            :key="conv.id"
-            class="group flex items-center gap-2 px-2.5 h-9 rounded-[8px] cursor-pointer transition-colors"
-            :class="
-              activeConvId === conv.id
-                ? 'bg-primary/10 text-primary font-medium'
-                : 'text-ink-2 hover:bg-inset'
-            "
-            @click="selectConversation(conv.id)"
-          >
-            <LaIcon name="chat" :size="15" class="shrink-0" />
-            <span v-if="!sidebarCollapsed || mobileDrawer" class="flex-1 truncate text-[12.5px]">
-              {{ conv.title }}
-            </span>
+        <!-- 分组会话列表 -->
+        <div class="flex-1 min-h-0 overflow-y-auto px-2.5 pb-3 space-y-4">
+          <div v-if="!conversations.length" class="py-10 px-3 text-center text-[12.5px] text-muted">
+            暂无历史对话
+          </div>
+          <div v-for="grp in groupedConversations" :key="grp.label" class="space-y-1">
+            <div class="px-2.5 py-1 text-[11.5px] font-medium text-muted">{{ grp.label }}</div>
             <div
-              v-if="(!sidebarCollapsed || mobileDrawer)"
-              class="hidden group-hover:flex items-center gap-0.5 shrink-0"
-              @click.stop
+              v-for="conv in grp.items"
+              :key="conv.id"
+              class="group relative flex items-center gap-2 px-2.5 h-9 rounded-[8px] cursor-pointer transition-colors"
+              :class="
+                activeConvId === conv.id
+                  ? 'bg-primary/10 text-primary font-medium'
+                  : 'text-ink-2 hover:bg-inset'
+              "
+              @click="selectConversation(conv.id)"
             >
-              <button
-                type="button"
-                class="w-6 h-6 rounded flex items-center justify-center text-muted hover:text-ink hover:bg-elevated"
-                title="重命名"
-                @click="openRename(conv)"
+              <LaIcon name="chat" :size="14" class="shrink-0 opacity-75" />
+              <span class="flex-1 truncate text-[13px]">{{ conv.title }}</span>
+              <div
+                class="flex md:hidden md:group-hover:flex items-center gap-0.5 shrink-0"
+                @click.stop
               >
-                <LaIcon name="edit" :size="12" />
-              </button>
-              <button
-                type="button"
-                class="w-6 h-6 rounded flex items-center justify-center text-muted hover:text-red-500 hover:bg-elevated"
-                title="删除"
-                @click="removeConversation(conv)"
-              >
-                <LaIcon name="trash" :size="12" />
-              </button>
+                <button
+                  type="button"
+                  class="w-6 h-6 rounded flex items-center justify-center text-muted hover:text-ink hover:bg-elevated"
+                  title="重命名"
+                  @click="openRename(conv)"
+                >
+                  <LaIcon name="edit" :size="12" />
+                </button>
+                <button
+                  type="button"
+                  class="w-6 h-6 rounded flex items-center justify-center text-muted hover:text-red-500 hover:bg-elevated"
+                  title="删除"
+                  @click="removeConversation(conv)"
+                >
+                  <LaIcon name="trash" :size="12" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="p-3 border-t border-line flex items-center justify-between gap-2">
-          <span
-            v-if="(!sidebarCollapsed || mobileDrawer) && meta.site_config?.copyright"
-            class="text-[11px] text-muted truncate"
-          >
-            {{ meta.site_config.copyright }}
-          </span>
-          <span v-else-if="!sidebarCollapsed || mobileDrawer" class="text-[11px] text-muted">
-            Powered by LightAgent
+        <!-- 侧栏底栏 -->
+        <div class="px-3.5 py-2.5 border-t border-line flex items-center justify-between gap-2">
+          <span class="text-[11.5px] text-muted truncate">
+            {{ meta.site_config?.copyright || 'Powered by LightAgent' }}
           </span>
           <button
             type="button"
@@ -430,43 +584,58 @@ void promptRename
       <!-- 移动端遮罩 -->
       <div
         v-if="mobileDrawer"
-        class="fixed inset-0 bg-black/40 z-20 md:hidden"
+        class="fixed inset-0 bg-black/45 backdrop-blur-[2px] z-20 md:hidden"
         @click="mobileDrawer = false"
       />
 
       <!-- 右侧对话主区 -->
-      <main class="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
-        <!-- 顶部栏 -->
-        <header class="h-[54px] shrink-0 px-4 border-b border-line bg-elevated/80 backdrop-blur-sm flex items-center justify-between gap-3">
+      <main class="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-surface">
+        <!-- 顶部毛玻璃导航栏 -->
+        <header class="h-[56px] shrink-0 px-4 border-b border-line bg-elevated/85 backdrop-blur-md flex items-center justify-between gap-3">
           <div class="flex items-center gap-2 min-w-0">
             <button
               type="button"
-              class="md:hidden w-8 h-8 rounded-[7px] flex items-center justify-center text-muted hover:bg-inset"
+              class="md:hidden w-8 h-8 rounded-[7px] flex items-center justify-center text-muted hover:text-ink hover:bg-inset"
+              aria-label="打开会话列表"
               @click="mobileDrawer = true"
             >
               <LaIcon name="menu" :size="17" />
             </button>
-            <div class="text-[14px] font-semibold text-ink truncate">
-              {{ activeConversation?.title || '新对话' }}
-            </div>
+            <button
+              v-if="sidebarCollapsed"
+              type="button"
+              class="hidden md:flex w-8 h-8 rounded-[7px] items-center justify-center text-muted hover:text-ink hover:bg-inset"
+              title="展开侧栏"
+              @click="sidebarCollapsed = false"
+            >
+              <LaIcon name="sidebar" :size="16" />
+            </button>
+            <button
+              v-if="sidebarCollapsed"
+              type="button"
+              class="hidden md:flex w-8 h-8 rounded-[7px] items-center justify-center text-muted hover:text-ink hover:bg-inset"
+              title="开启新对话"
+              @click="startNewChat"
+            >
+              <LaIcon name="plus" :size="16" />
+            </button>
+            <span class="text-[14px] font-semibold text-ink truncate">
+              {{ activeConversation?.title || displayTitle }}
+            </span>
           </div>
           <div class="flex items-center gap-2">
             <NButton v-if="extraParams.length" size="small" @click="showInputsPanel = !showInputsPanel">
               <template #icon><LaIcon name="sliders" :size="14" /></template>
               对话参数
             </NButton>
-            <NButton size="small" @click="startNewChat">
-              <template #icon><LaIcon name="plus" :size="14" /></template>
-              新对话
-            </NButton>
           </div>
         </header>
 
         <!-- 可折叠自定义参数面板 -->
-        <div v-if="showInputsPanel && extraParams.length" class="px-5 py-3 border-b border-line bg-subtle/70">
-          <div class="max-w-[780px] mx-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div v-if="showInputsPanel && extraParams.length" class="px-4 sm:px-6 py-3.5 border-b border-line bg-subtle/80">
+          <div class="max-w-[800px] mx-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div v-for="p in extraParams" :key="p.name">
-              <label class="block text-[11.5px] font-medium text-muted mb-1">{{ p.description || p.name }}</label>
+              <label class="block text-[12px] font-medium text-muted mb-1">{{ p.description || p.name }}</label>
               <NInputNumber v-if="p.type === 'number'" v-model:value="userInputs[p.name]" size="small" class="w-full" />
               <NSwitch v-else-if="p.type === 'boolean'" v-model:value="userInputs[p.name]" :round="false" />
               <NInput v-else v-model:value="userInputs[p.name]" size="small" :placeholder="`输入 ${p.name}`" />
@@ -474,64 +643,84 @@ void promptRename
           </div>
         </div>
 
-        <!-- 消息流 -->
-        <div ref="listRef" class="flex-1 min-h-0 overflow-y-auto px-4 py-6">
+        <!-- 消息滚动区 -->
+        <div
+          ref="listRef"
+          class="relative flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-6"
+          @scroll="onListScroll"
+          @click="onMarkdownClick"
+        >
           <div v-if="msgLoading" class="h-full flex items-center justify-center"><NSpin /></div>
 
           <!-- 空白欢迎屏 -->
           <div
             v-else-if="!messages.length"
-            class="max-w-[680px] mx-auto h-full flex flex-col items-center justify-center text-center py-8"
+            class="max-w-[660px] mx-auto min-h-full flex flex-col items-center justify-center text-center py-8"
           >
             <span
-              class="w-16 h-16 rounded-2xl flex items-center justify-center text-[32px] mb-4 border border-black/5 shadow-sm"
+              class="w-16 h-16 rounded-2xl flex items-center justify-center text-[32px] mb-5 border border-black/5 shadow-card"
               :style="{ background: meta.icon_bg || '#E0F2FE' }"
             >
               {{ meta.icon || '💬' }}
             </span>
-            <h2 class="text-[20px] font-semibold text-ink m-0">{{ displayTitle }}</h2>
-            <p v-if="displayDesc" class="text-[13px] text-muted mt-1.5 mb-0 max-w-[460px]">
+            <h1 class="text-[26px] font-semibold tracking-[-0.025em] text-ink m-0">{{ displayTitle }}</h1>
+            <p v-if="displayDesc" class="text-[14px] text-muted mt-2 mb-0 max-w-[480px] leading-relaxed">
               {{ displayDesc }}
             </p>
-            <div class="mt-5 p-4 rounded-2xl bg-elevated border border-line text-[13.5px] text-ink leading-[1.6] max-w-[540px]">
+            <p class="text-[14.5px] text-ink-2 mt-4 mb-0 max-w-[540px] leading-[1.7]">
               {{ welcomeMessage }}
-            </div>
-            <div v-if="openingQuestions.length" class="flex flex-wrap items-center justify-center gap-2 mt-5 max-w-[600px]">
+            </p>
+
+            <div
+              v-if="openingQuestions.length"
+              class="w-full grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-7 max-w-[620px]"
+            >
               <button
                 v-for="(q, idx) in openingQuestions"
                 :key="idx"
                 type="button"
-                class="px-3.5 py-2 rounded-xl border border-line bg-elevated hover:border-primary/50 hover:text-primary text-[12.5px] text-ink-2 transition-colors text-left"
+                class="group px-4 py-3 rounded-[12px] border border-line bg-elevated hover:border-primary/50 hover:bg-subtle/60 text-[13.5px] text-ink-2 hover:text-ink transition-colors text-left flex items-center justify-between gap-2"
                 @click="sendText(q)"
               >
-                {{ q }}
+                <span class="line-clamp-2 leading-[1.5]">{{ q }}</span>
+                <LaIcon
+                  name="arrowUpRight"
+                  :size="14"
+                  class="shrink-0 text-muted group-hover:text-primary transition-colors"
+                />
               </button>
             </div>
           </div>
 
-          <!-- 对话气泡列表 -->
-          <div v-else class="max-w-[780px] mx-auto space-y-5">
+          <!-- 对话消息流 -->
+          <div v-else class="max-w-[800px] mx-auto space-y-6 pb-4">
             <div
-              v-for="msg in messages"
+              v-for="(msg, idx) in messages"
               :key="msg.id"
-              class="flex gap-3"
+              class="flex gap-3.5 la-enter"
               :class="msg.role === 'user' ? 'justify-end' : 'justify-start'"
             >
+              <!-- AI 头像 -->
               <div
                 v-if="msg.role === 'assistant'"
-                class="w-8 h-8 rounded-[9px] shrink-0 flex items-center justify-center text-[16px] border border-black/5 mt-0.5"
+                class="w-8 h-8 rounded-[9px] shrink-0 flex items-center justify-center text-[16px] border border-black/5 mt-0.5 shadow-xs"
                 :style="{ background: meta.icon_bg || '#E0F2FE' }"
               >
                 {{ meta.icon || '💬' }}
               </div>
 
-              <div
-                class="max-w-[82%] space-y-2"
-                :class="msg.role === 'user' ? 'items-end flex flex-col' : 'flex-1 min-w-0'"
-              >
-                <!-- 可折叠工作流步骤 -->
+              <!-- 用户消息 -->
+              <div v-if="msg.role === 'user'" class="max-w-[78%] flex flex-col items-end">
+                <div class="rounded-2xl rounded-br-[4px] bg-primary text-white px-4 py-2.5 text-[14.5px] leading-[1.65] shadow-xs whitespace-pre-wrap break-words">
+                  {{ msg.content }}
+                </div>
+              </div>
+
+              <!-- AI 回复（开放阅读流） -->
+              <div v-else class="flex-1 min-w-0 space-y-2.5">
+                <!-- 节点执行轨迹 -->
                 <div
-                  v-if="msg.role === 'assistant' && showWorkflowSteps && msg.steps && msg.steps.length"
+                  v-if="showWorkflowSteps && msg.steps && msg.steps.length"
                   class="rounded-[10px] border border-line bg-elevated/80 overflow-hidden"
                 >
                   <button
@@ -539,74 +728,164 @@ void promptRename
                     class="w-full px-3 py-1.5 flex items-center justify-between text-[12px] text-muted hover:text-ink"
                     @click="msg.stepsOpen = !msg.stepsOpen"
                   >
-                    <span>工作流执行过程 ({{ msg.steps.length }} 步)</span>
-                    <LaIcon :name="msg.stepsOpen ? 'chevronDown' : 'chevronRight'" :size="13" />
+                    <span class="flex items-center gap-2 min-w-0">
+                      <span
+                        v-if="activeRunningStep(msg)"
+                        class="w-2 h-2 rounded-full bg-primary animate-pulse shrink-0"
+                      />
+                      <span class="truncate">
+                        <template v-if="activeRunningStep(msg)">
+                          正在执行：{{ activeRunningStep(msg)?.title }}
+                        </template>
+                        <template v-else>
+                          已执行 {{ msg.steps.length }} 个步骤
+                        </template>
+                      </span>
+                    </span>
+                    <LaIcon :name="msg.stepsOpen ? 'chevronDown' : 'chevronRight'" :size="13" class="shrink-0" />
                   </button>
-                  <div v-if="msg.stepsOpen" class="px-3 pb-2.5 pt-1 border-t border-line space-y-1">
+                  <div v-if="msg.stepsOpen" class="px-3 pb-2.5 pt-1.5 border-t border-line space-y-1.5">
                     <div
                       v-for="st in msg.steps"
                       :key="st.node_id"
-                      class="flex items-center justify-between text-[11.5px]"
+                      class="flex items-center justify-between text-[12px]"
                     >
-                      <div class="flex items-center gap-1.5 min-w-0">
+                      <div class="flex items-center gap-2 min-w-0">
                         <BlockIcon :type="st.node_type" size="xs" />
                         <span class="text-ink truncate">{{ st.title }}</span>
                       </div>
-                      <span class="text-muted tabular-nums shrink-0">
-                        {{ st.duration_ms ? formatDuration(st.duration_ms) : '' }}
-                        {{ st.status === 'succeeded' ? '✓' : st.status === 'failed' ? '✕' : '…' }}
+                      <span class="text-muted tabular-nums shrink-0 flex items-center gap-1.5">
+                        <span v-if="st.duration_ms">{{ formatDuration(st.duration_ms) }}</span>
+                        <span
+                          :class="
+                            st.status === 'succeeded'
+                              ? 'text-emerald-500'
+                              : st.status === 'failed'
+                                ? 'text-red-500'
+                                : 'text-primary'
+                          "
+                        >
+                          {{ st.status === 'succeeded' ? '✓' : st.status === 'failed' ? '✕' : '…' }}
+                        </span>
                       </span>
                     </div>
                   </div>
                 </div>
 
-                <div
-                  class="rounded-2xl px-4 py-2.5 text-[14px] leading-[1.65]"
-                  :class="
-                    msg.role === 'user'
-                      ? 'bg-primary text-white rounded-br-sm'
-                      : 'bg-elevated border border-line text-ink rounded-bl-sm'
-                  "
-                >
-                  <div v-if="msg.error" class="text-red-500 text-[13px]">{{ msg.error }}</div>
-                  <div v-else-if="msg.role === 'user'" class="whitespace-pre-wrap">{{ msg.content }}</div>
-                  <div v-else-if="msg.content" class="la-md" v-html="renderMarkdown(msg.content)" />
-                  <span v-else-if="msg.streaming" class="text-muted text-[13px]">思考中...</span>
+                <!-- 深度思考过程 -->
+                <div v-if="msg.reasoning" class="border-l-2 border-line pl-3 py-0.5 space-y-1">
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1.5 text-[12px] text-muted hover:text-ink"
+                    @click="msg.reasoningOpen = !msg.reasoningOpen"
+                  >
+                    <LaIcon name="brain" :size="13" />
+                    <span>深度思考</span>
+                    <LaIcon :name="msg.reasoningOpen ? 'chevronDown' : 'chevronRight'" :size="12" />
+                  </button>
+                  <div
+                    v-if="msg.reasoningOpen"
+                    class="text-[13px] leading-[1.65] text-muted whitespace-pre-wrap break-words"
+                  >
+                    {{ msg.reasoning }}
+                  </div>
                 </div>
 
+                <!-- 正文内容 -->
+                <div v-if="msg.error" role="alert" class="p-3 rounded-[10px] bg-red-500/10 border border-red-400/30 text-[13.5px] text-red-500">
+                  {{ msg.error }}
+                </div>
+                <template v-else>
+                  <div v-if="msg.content" class="text-ink">
+                    <div class="la-markdown" v-html="renderMarkdown(msg.content)" />
+                    <span v-if="msg.streaming" class="la-stream-cursor" aria-hidden="true" />
+                  </div>
+                  <div v-else-if="msg.streaming" class="la-typing py-2">
+                    <i /><i /><i />
+                  </div>
+                </template>
+
+                <!-- 底部操作栏 -->
                 <div
-                  v-if="msg.role === 'assistant' && !msg.streaming && msg.content"
-                  class="flex items-center gap-2 text-[11px] text-muted pl-1"
+                  v-if="!msg.streaming && (msg.content || msg.error)"
+                  class="flex flex-wrap items-center gap-3 pt-0.5 text-[12px] text-muted"
                 >
-                  <button type="button" class="hover:text-ink inline-flex items-center gap-1" @click="copyMessage(msg.content)">
-                    <LaIcon name="copy" :size="12" />
-                    复制
+                  <button
+                    v-if="msg.content"
+                    type="button"
+                    class="hover:text-ink inline-flex items-center gap-1"
+                    @click="copyMessage(msg)"
+                  >
+                    <LaIcon :name="copiedMsgId === msg.id ? 'check' : 'copy'" :size="12" />
+                    <span>{{ copiedMsgId === msg.id ? '已复制' : '复制' }}</span>
                   </button>
-                  <span v-if="msg.duration_ms">· {{ formatDuration(msg.duration_ms) }}</span>
+                  <button
+                    type="button"
+                    class="hover:text-ink inline-flex items-center gap-1"
+                    :disabled="sending"
+                    @click="regenerateMessage(idx)"
+                  >
+                    <LaIcon name="refresh" :size="12" />
+                    <span>重新生成</span>
+                  </button>
+                  <span v-if="msg.interrupted" class="text-amber-500">· 已停止生成</span>
+                  <span v-if="msg.duration_ms" class="tabular-nums">· {{ formatDuration(msg.duration_ms) }}</span>
+                  <span v-if="msg.usage?.total_tokens" class="tabular-nums">
+                    · {{ formatNumber(msg.usage.total_tokens) }} tokens
+                  </span>
                 </div>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- 底部输入区 -->
-        <div class="shrink-0 px-4 pb-4 pt-2 border-t border-line bg-elevated/70">
-          <div class="max-w-[780px] mx-auto flex items-end gap-2">
-            <NInput
-              v-model:value="draft"
-              type="textarea"
-              :autosize="{ minRows: 1, maxRows: 5 }"
-              placeholder="输入消息，按 Enter 发送，Shift + Enter 换行"
-              @keydown="onInputKeydown"
-            />
-            <NButton v-if="!sending" type="primary" :disabled="!draft.trim()" @click="sendText()">
-              <template #icon><LaIcon name="send" :size="15" /></template>
-              发送
-            </NButton>
-            <NButton v-else type="error" @click="stopSending">
-              <template #icon><LaIcon name="stop" :size="15" /></template>
-              停止
-            </NButton>
+        <!-- 底部输入坞 -->
+        <div class="relative shrink-0 px-4 sm:px-6 pb-4 pt-2 bg-surface">
+          <!-- 回到底部悬浮按钮 -->
+          <button
+            v-if="showScrollBottomBtn"
+            type="button"
+            class="absolute -top-11 left-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-elevated border border-line shadow-float flex items-center justify-center text-ink-2 hover:text-primary"
+            title="回到底部"
+            @click="scrollToBottom(true, true)"
+          >
+            <LaIcon name="chevronDown" :size="16" />
+          </button>
+
+          <div class="max-w-[800px] mx-auto">
+            <div class="la-composer rounded-2xl border border-line bg-elevated shadow-card">
+              <textarea
+                ref="inputElRef"
+                v-model="draft"
+                rows="1"
+                placeholder="输入消息，按 Enter 发送，Shift + Enter 换行"
+                class="la-composer-input block w-full resize-none bg-transparent border-0 outline-none px-4 pt-3.5 pb-1.5 text-[14.5px] leading-[1.6] text-ink placeholder:text-muted max-h-[160px]"
+                @keydown="onInputKeydown"
+                @compositionstart="composing = true"
+                @compositionend="composing = false"
+              />
+              <div class="px-3 pb-2.5 pt-1 flex items-center justify-between gap-2">
+                <div class="text-[11.5px] text-muted pl-1 hidden sm:block">
+                  Enter 发送 · Shift + Enter 换行
+                </div>
+                <div class="flex items-center gap-2 ml-auto">
+                  <NButton
+                    v-if="!sending"
+                    type="primary"
+                    size="small"
+                    :disabled="!draft.trim()"
+                    @click="sendText()"
+                  >
+                    <template #icon><LaIcon name="send" :size="14" /></template>
+                    发送
+                  </NButton>
+                  <NButton v-else type="error" size="small" @click="stopSending">
+                    <template #icon><LaIcon name="stop" :size="14" /></template>
+                    停止生成
+                  </NButton>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </main>
@@ -614,7 +893,7 @@ void promptRename
       <!-- 重命名弹窗 -->
       <div
         v-if="renameModalOpen"
-        class="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4"
+        class="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
         @click.self="renameModalOpen = false"
       >
         <div class="la-card w-full max-w-[380px] p-5 space-y-4">

@@ -6,7 +6,6 @@ const BASE_URL = import.meta.env.VITE_API_BASE || '/api/v1'
 export const http: AxiosInstance = axios.create({
   baseURL: BASE_URL,
   timeout: 120000,
-  headers: { 'Content-Type': 'application/json' },
 })
 
 export function getToken(): string {
@@ -21,6 +20,10 @@ export function setToken(token: string) {
 http.interceptors.request.use((config) => {
   const token = getToken()
   if (token) config.headers.Authorization = `Bearer ${token}`
+  if (config.data instanceof FormData) {
+    // 移除可能残留的 Content-Type，避免 Axios 将 FormData 序列化为 JSON（导致 File 变成 {}）
+    config.headers.delete('Content-Type')
+  }
   return config
 })
 

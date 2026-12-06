@@ -59,11 +59,39 @@ export function streamWebAppPost(
 ): { abort: () => void } {
   const controller = new AbortController()
   const target = `${BASE_URL}${url}`
+  let closed = false
+
+  const notifyClose = () => {
+    if (closed) return
+    closed = true
+    options.onClose?.()
+  }
+
+  const processBlock = (block: string) => {
+    const lines = block.split(/\r?\n/)
+    let eventName = 'message'
+    const dataLines: string[] = []
+    for (const line of lines) {
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim()
+      } else if (line.startsWith('data:')) {
+        const raw = line.slice(5)
+        dataLines.push(raw.startsWith(' ') ? raw.slice(1) : raw)
+      }
+    }
+    if (!dataLines.length) return
+    try {
+      onEvent(eventName, JSON.parse(dataLines.join('\n')))
+    } catch {
+      /* 忽略非法片段 */
+    }
+  }
 
   ;(async () => {
     try {
       const resp = await fetch(target, {
         method: 'POST',
+        cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
@@ -89,30 +117,22 @@ export function streamWebAppPost(
 
       while (true) {
         const { done, value } = await reader.read()
-        if (done) break
+        if (done) {
+          buffer += decoder.decode()
+          break
+        }
         buffer += decoder.decode(value, { stream: true })
-        const blocks = buffer.split('\n\n')
+        const blocks = buffer.split(/\r?\n\r?\n/)
         buffer = blocks.pop() || ''
         for (const block of blocks) {
-          const lines = block.split('\n')
-          let eventName = 'message'
-          const dataLines: string[] = []
-          for (const line of lines) {
-            if (line.startsWith('event:')) eventName = line.slice(6).trim()
-            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
-          }
-          if (!dataLines.length) continue
-          try {
-            onEvent(eventName, JSON.parse(dataLines.join('\n')))
-          } catch {
-            /* 忽略非法片段 */
-          }
+          if (block.trim()) processBlock(block)
         }
       }
-      options.onClose?.()
+      if (buffer.trim()) processBlock(buffer)
+      notifyClose()
     } catch (e: any) {
       if (e?.name === 'AbortError') {
-        options.onClose?.()
+        notifyClose()
         return
       }
       options.onError?.(e instanceof Error ? e : new Error(String(e)))

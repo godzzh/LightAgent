@@ -1,6 +1,7 @@
 """已发布工作流独立 Web 应用接口（无需后台管理员登录）。"""
 from __future__ import annotations
 
+import asyncio
 from typing import Any, AsyncIterator, Optional
 
 from fastapi import APIRouter, Depends
@@ -170,100 +171,124 @@ async def webapp_run(
     if payload.stream:
         async def _chat_stream() -> AsyncIterator[dict[str, Any]]:
             streamed_text = ""
+            reasoning_text = ""
+            answer_node_text = ""
             steps_summary: list[dict[str, Any]] = []
             final_run_id: Optional[str] = None
             final_duration = 0
             final_outputs: dict[str, Any] = {}
+            final_usage: dict[str, Any] = {}
             final_conv_vars = dict(merged_conv_vars)
             run_error_msg = ""
+            interrupted = False
 
-            async for ev in stream_workflow(
-                workflow_id=wf.id,
-                inputs=payload.inputs,
-                query=effective_query,
-                history=history,
-                conversation_id=conv_id,
-                conversation_variables=merged_conv_vars,
-                end_user_id=end_user_id,
-                use_published=True,
-                source="webapp",
-            ):
-                etype = ev["event"]
-                data = ev["data"] or {}
-                if etype == "run_started":
-                    final_run_id = data.get("run_id")
-                    yield {
-                        "event": "run_started",
-                        "data": {**data, "conversation_id": conv_id, "conversation_title": conv_title},
-                    }
-                    continue
-                if etype == "node_started":
-                    steps_summary.append(
-                        {
-                            "node_id": data.get("node_id"),
-                            "node_type": data.get("node_type", ""),
-                            "title": data.get("title", ""),
-                            "status": "running",
+            try:
+                async for ev in stream_workflow(
+                    workflow_id=wf.id,
+                    inputs=payload.inputs,
+                    query=effective_query,
+                    history=history,
+                    conversation_id=conv_id,
+                    conversation_variables=merged_conv_vars,
+                    end_user_id=end_user_id,
+                    use_published=True,
+                    source="webapp",
+                ):
+                    etype = ev["event"]
+                    data = ev["data"] or {}
+                    if etype == "run_started":
+                        final_run_id = data.get("run_id")
+                        yield {
+                            "event": "run_started",
+                            "data": {**data, "conversation_id": conv_id, "conversation_title": conv_title},
                         }
-                    )
-                elif etype == "node_token":
-                    streamed_text += data.get("content") or ""
-                elif etype == "node_completed":
-                    for st in steps_summary:
-                        if st["node_id"] == data.get("node_id"):
-                            st["status"] = "succeeded"
-                            st["duration_ms"] = data.get("duration_ms")
-                    if data.get("node_type") == "answer" and not streamed_text:
-                        ans = (data.get("outputs") or {}).get("answer")
-                        if isinstance(ans, str):
-                            streamed_text = ans
-                elif etype == "node_failed":
-                    for st in steps_summary:
-                        if st["node_id"] == data.get("node_id"):
-                            st["status"] = "failed"
-                            st["error"] = data.get("error")
-                elif etype == "run_completed":
-                    final_run_id = data.get("run_id") or final_run_id
-                    final_duration = int(data.get("duration_ms") or 0)
-                    final_outputs = data.get("outputs") or {}
-                    if isinstance(data.get("conversation_variables"), dict):
-                        final_conv_vars = data["conversation_variables"]
-                    yield {
-                        "event": "run_completed",
-                        "data": {
-                            **data,
-                            "conversation_id": conv_id,
-                            "conversation_title": conv_title,
-                        },
-                    }
-                    continue
-                elif etype in ("run_error", "run_failed"):
-                    run_error_msg = data.get("message") or "执行失败"
-                yield ev
-
-            answer_content = _extract_answer_text(final_outputs, streamed_text)
-            if not answer_content and run_error_msg:
-                answer_content = f"执行出错：{run_error_msg}"
-
-            async with SessionLocal() as save_db:
-                c_row = await save_db.get(WorkflowConversation, conv_id)
-                if c_row:
-                    c_row.conversation_variables = final_conv_vars
-                    c_row.updated_at = utcnow()
-                    save_db.add(
-                        WorkflowMessage(
-                            conversation_id=conv_id,
-                            run_id=final_run_id,
-                            role="assistant",
-                            content=answer_content,
-                            meta={
-                                "steps": steps_summary,
-                                "duration_ms": final_duration,
-                                "error": run_error_msg,
-                            },
+                        continue
+                    if etype == "node_started":
+                        steps_summary.append(
+                            {
+                                "node_id": data.get("node_id"),
+                                "node_type": data.get("node_type", ""),
+                                "title": data.get("title", ""),
+                                "status": "running",
+                            }
                         )
-                    )
-                    await save_db.commit()
+                    elif etype == "node_reasoning":
+                        reasoning_text += data.get("content") or ""
+                    elif etype == "node_token":
+                        streamed_text += data.get("content") or ""
+                    elif etype == "node_completed":
+                        for st in steps_summary:
+                            if st["node_id"] == data.get("node_id"):
+                                st["status"] = "succeeded"
+                                st["duration_ms"] = data.get("duration_ms")
+                        if data.get("node_type") == "answer":
+                            ans = (data.get("outputs") or {}).get("answer")
+                            if isinstance(ans, str) and ans.strip():
+                                answer_node_text = ans
+                    elif etype == "node_failed":
+                        for st in steps_summary:
+                            if st["node_id"] == data.get("node_id"):
+                                st["status"] = "failed"
+                                st["error"] = data.get("error")
+                    elif etype == "run_completed":
+                        final_run_id = data.get("run_id") or final_run_id
+                        final_duration = int(data.get("duration_ms") or 0)
+                        final_outputs = data.get("outputs") or {}
+                        final_usage = data.get("usage") or {}
+                        if isinstance(data.get("conversation_variables"), dict):
+                            final_conv_vars = data["conversation_variables"]
+                        yield {
+                            "event": "run_completed",
+                            "data": {
+                                **data,
+                                "conversation_id": conv_id,
+                                "conversation_title": conv_title,
+                            },
+                        }
+                        continue
+                    elif etype in ("run_error", "run_failed"):
+                        run_error_msg = data.get("message") or "执行失败"
+                    yield ev
+            except (asyncio.CancelledError, GeneratorExit):
+                interrupted = True
+                raise
+            finally:
+                if interrupted and not streamed_text and not reasoning_text:
+                    pass
+                else:
+                    answer_content = answer_node_text or _extract_answer_text(final_outputs, streamed_text)
+                    if not answer_content and run_error_msg:
+                        answer_content = f"执行出错：{run_error_msg}"
+
+                    msg_meta: dict[str, Any] = {
+                        "steps": steps_summary,
+                        "duration_ms": final_duration,
+                        "usage": final_usage,
+                        "error": run_error_msg,
+                    }
+                    if reasoning_text:
+                        msg_meta["reasoning"] = reasoning_text
+                    if interrupted:
+                        msg_meta["interrupted"] = True
+
+                    try:
+                        async with SessionLocal() as save_db:
+                            c_row = await save_db.get(WorkflowConversation, conv_id)
+                            if c_row:
+                                c_row.conversation_variables = final_conv_vars
+                                c_row.updated_at = utcnow()
+                                save_db.add(
+                                    WorkflowMessage(
+                                        conversation_id=conv_id,
+                                        run_id=final_run_id,
+                                        role="assistant",
+                                        content=answer_content,
+                                        meta=msg_meta,
+                                    )
+                                )
+                                await save_db.commit()
+                    except Exception:  # noqa: BLE001
+                        pass
 
         return sse_response(_chat_stream())
 

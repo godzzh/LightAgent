@@ -3,11 +3,12 @@ import { h, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NDropdown, NInput, NSpin, useDialog, useMessage } from 'naive-ui'
 import PageHeader from '@/components/common/PageHeader.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import LaIcon from '@/components/common/LaIcon.vue'
 import VModal from '@/components/common/VModal/index.vue'
 import { knowledgeApi } from '@/api/knowledge'
 import type { Dataset } from '@/types'
-import { formatDate } from '@/utils/format'
+import { formatDate, formatNumber } from '@/utils/format'
 
 const router = useRouter()
 const message = useMessage()
@@ -97,18 +98,26 @@ function confirmDelete(d: Dataset) {
   })
 }
 
-function modeText(d: Dataset) {
-  const tech = d.indexing_technique === 'economy' ? '经济' : '高质量'
+function techLabel(d: Dataset) {
+  return d.indexing_technique === 'economy' ? '经济' : '高质量'
+}
+
+function retrievalLabel(d: Dataset) {
+  if (d.indexing_technique === 'economy') return '倒排索引'
   const methodMap: Record<string, string> = {
     semantic_search: '向量检索',
     full_text_search: '全文检索',
     hybrid_search: '混合检索',
   }
-  const method =
-    d.indexing_technique === 'economy'
-      ? '倒排索引'
-      : methodMap[d.retrieval_model?.search_method || 'hybrid_search'] || '混合检索'
-  return `通用 · ${tech} · ${method}`
+  return methodMap[d.retrieval_model?.search_method || 'hybrid_search'] || '混合检索'
+}
+
+function indexStatusInfo(d: Dataset) {
+  const s = d.index_status || 'ready'
+  if (s === 'ready') return { label: '已就绪', color: 'var(--la-success-text)' }
+  if (s === 'indexing') return { label: '索引中', color: 'var(--la-warning-text)' }
+  if (s === 'failed') return { label: '异常', color: 'var(--la-error-text)' }
+  return { label: '空', color: 'var(--la-text-3)' }
 }
 
 function cardOptions() {
@@ -143,70 +152,82 @@ onMounted(load)
         >
           <template #prefix><LaIcon name="search" :size="14" class="text-muted" /></template>
         </NInput>
-        <NButton type="primary" @click="router.push('/knowledge/create')">
-          <template #icon><LaIcon name="plus" :size="14" /></template>
-          创建知识库
-        </NButton>
       </template>
     </PageHeader>
 
     <div v-if="loading" class="la-card p-12 flex justify-center"><NSpin /></div>
 
-    <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-      <!-- Dify 首格：创建知识库卡片 -->
-      <div class="la-card p-4 min-h-[164px] flex flex-col justify-between bg-subtle/40 border-dashed">
-        <div>
-          <button
-            type="button"
-            class="w-full flex items-center gap-3 p-2.5 rounded-[10px] hover:bg-elevated border border-transparent hover:border-line text-left transition-[background-color,border-color] duration-150"
-            @click="router.push('/knowledge/create')"
-          >
-            <span class="w-10 h-10 rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
-              <LaIcon name="plus" :size="20" />
-            </span>
-            <div>
-              <div class="text-[14px] font-semibold text-ink">创建知识库</div>
-              <div class="text-[12px] text-muted mt-0.5">导入自有文本数据，构建 RAG 检索库</div>
+    <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <!-- 首格：创建知识库卡片 -->
+      <div class="la-create-card">
+        <button type="button" class="la-create-card__main" @click="router.push('/knowledge/create')">
+          <span class="la-create-card__icon">
+            <LaIcon name="plus" :size="20" />
+          </span>
+          <div class="min-w-0 flex-1">
+            <div class="text-[15px] font-semibold text-ink tracking-tight">创建知识库</div>
+            <div class="text-[12.5px] text-muted mt-1 leading-[1.55]">
+              导入自有文档并配置分段清洗，构建 RAG 检索库
             </div>
+          </div>
+        </button>
+        <div class="la-create-card__footer">
+          <button type="button" class="la-create-card__action" @click="showEmptyModal = true">
+            <LaIcon name="book" :size="13.5" />
+            <span>创建空知识库</span>
           </button>
-        </div>
-        <div class="pt-3 mt-2 border-t border-line flex items-center justify-between">
-          <button
-            type="button"
-            class="inline-flex items-center gap-1.5 text-[12px] text-muted hover:text-primary"
-            @click="showEmptyModal = true"
-          >
-            <LaIcon name="book" :size="13" />
-            创建一个空知识库
-          </button>
-          <span class="text-[11px] text-muted">支持 PDF / DOCX / MD / TXT</span>
+          <span class="text-[11.5px] text-muted">PDF · DOCX · MD · TXT</span>
         </div>
       </div>
 
-      <!-- Dify 风格知识库卡片 -->
+      <!-- 知识库卡片 -->
       <div
         v-for="d in rows"
         :key="d.id"
-        class="la-card p-4 min-h-[164px] flex flex-col justify-between hover:border-primary/45 hover:shadow-card transition-[border-color,box-shadow] duration-150 cursor-pointer"
+        tabindex="0"
+        role="button"
+        class="la-resource-card group"
         @click="router.push(`/knowledge/${d.id}`)"
+        @keydown.enter.self="router.push(`/knowledge/${d.id}`)"
+        @keydown.space.self.prevent="router.push(`/knowledge/${d.id}`)"
       >
-        <div>
-          <div class="flex items-start gap-3">
+        <div class="p-5 pb-4 flex-1 flex flex-col">
+          <div class="flex items-start gap-3.5">
             <span
-              class="w-10 h-10 rounded-[10px] shrink-0 flex items-center justify-center text-[19px] border border-black/5"
+              class="la-resource-card__icon"
               :style="{ background: d.icon_bg || '#FFF4ED' }"
             >
               {{ d.icon || '📙' }}
             </span>
             <div class="min-w-0 flex-1">
-              <div class="text-[14px] font-semibold text-ink truncate">{{ d.name }}</div>
-              <div class="text-[11px] text-muted truncate mt-0.5">{{ modeText(d) }}</div>
+              <div
+                class="text-[15px] font-semibold text-ink tracking-tight leading-[1.35] truncate group-hover:text-primary transition-colors duration-150"
+                :title="d.name"
+              >
+                {{ d.name }}
+              </div>
+              <div class="flex items-center gap-1.5 mt-1 text-[12px] min-w-0">
+                <span class="text-ink-2 font-medium shrink-0">{{ techLabel(d) }}</span>
+                <span class="text-muted/50">·</span>
+                <span class="text-muted truncate">{{ retrievalLabel(d) }}</span>
+                <span class="text-muted/50">·</span>
+                <span
+                  class="inline-flex items-center gap-1.5 shrink-0"
+                  :style="{ color: indexStatusInfo(d).color }"
+                >
+                  <span
+                    class="w-1.5 h-1.5 rounded-full"
+                    :style="{ background: indexStatusInfo(d).color }"
+                  />
+                  <span>{{ indexStatusInfo(d).label }}</span>
+                </span>
+              </div>
             </div>
-            <div @click.stop>
+            <div @click.stop @keydown.stop>
               <NDropdown :options="cardOptions()" trigger="click" @select="(k: string) => onCardAction(k, d)">
                 <button
                   type="button"
-                  class="w-7 h-7 rounded-md flex items-center justify-center text-muted hover:bg-inset hover:text-ink"
+                  class="w-7 h-7 rounded-[7px] flex items-center justify-center text-muted opacity-75 group-hover:opacity-100 focus-within:opacity-100 hover:bg-inset hover:text-ink"
                   aria-label="更多操作"
                 >
                   <LaIcon name="more" :size="15" />
@@ -215,24 +236,36 @@ onMounted(load)
             </div>
           </div>
 
-          <div class="text-[12.5px] text-muted line-clamp-2 mt-3 leading-[1.5]">
+          <div
+            class="mt-3.5 text-[13px] leading-[1.6] line-clamp-2 min-h-[41px]"
+            :class="d.description ? 'text-ink-2' : 'text-muted/75'"
+          >
             {{ d.description || '点击管理文档、预览分段并执行召回测试' }}
           </div>
         </div>
 
-        <div class="flex items-center gap-3 mt-3 pt-3 border-t border-line text-[11.5px] text-muted">
+        <div class="la-resource-card__footer">
           <span class="inline-flex items-center gap-1">
-            <LaIcon name="fileText" :size="12" />
-            {{ d.doc_count }} 文档
+            <LaIcon name="fileText" :size="13" class="opacity-75" />
+            <span>{{ formatNumber(d.doc_count) }} 文档</span>
           </span>
           <span class="inline-flex items-center gap-1">
-            <LaIcon name="stack" :size="12" />
-            {{ d.segment_count }} 分段
+            <LaIcon name="stack" :size="13" class="opacity-75" />
+            <span>{{ formatNumber(d.segment_count) }} 分段</span>
           </span>
           <span class="ml-auto">{{ formatDate(d.updated_at, false) }}</span>
         </div>
       </div>
     </div>
+
+    <EmptyState
+      v-if="!loading && !rows.length && keyword.trim()"
+      class="la-card mt-4"
+      compact
+      icon="search"
+      title="没有匹配的知识库"
+      description="尝试修改或清空搜索关键词"
+    />
 
     <!-- 空知识库弹窗 -->
     <VModal v-model:show="showEmptyModal" title="创建空知识库" :width="460">

@@ -246,3 +246,57 @@ async def test_end_node_value_selector():
         ctx,
     )
     assert res == {"answer": "最终结果", "missing": ""}
+
+
+async def test_llm_node_streams_reasoning_and_tokens():
+    from types import SimpleNamespace
+    from app.engines.nodes import run_llm
+
+    class FakeProvider:
+        async def chat_stream(self, model, messages, **kwargs):
+            yield {"type": "reasoning", "content": "先思考"}
+            yield {"type": "reasoning", "content": "再作答"}
+            yield {"type": "token", "content": "你好"}
+            yield {"type": "token", "content": "世界"}
+            yield {"type": "usage", "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}
+
+    async def fake_get_provider(_cfg_id):
+        cfg = SimpleNamespace(model_name="fake-model", temperature=0.7, top_p=1.0, max_tokens=256)
+        return FakeProvider(), cfg
+
+    emitted = []
+
+    async def fake_emit(event, data):
+        emitted.append((event, data))
+
+    ctx = NodeContext(db=None, get_provider=fake_get_provider, emit=fake_emit)
+    out = await run_llm(node("llm_1", "llm", {"user_prompt": "hi"}), ctx)
+    assert out["text"] == "你好世界"
+    assert ctx.has_streamed_text is True
+    assert [e for e in emitted if e[0] == "node_reasoning"] == [
+        ("node_reasoning", {"node_id": "llm_1", "node_type": "llm", "content": "先思考"}),
+        ("node_reasoning", {"node_id": "llm_1", "node_type": "llm", "content": "再作答"}),
+    ]
+    assert [e for e in emitted if e[0] == "node_token"] == [
+        ("node_token", {"node_id": "llm_1", "node_type": "llm", "content": "你好"}),
+        ("node_token", {"node_id": "llm_1", "node_type": "llm", "content": "世界"}),
+    ]
+
+
+async def test_answer_node_streams_chunks_when_no_prior_llm_tokens():
+    from app.engines.nodes import run_answer
+
+    emitted = []
+
+    async def fake_emit(event, data):
+        emitted.append((event, data))
+
+    long_text = "这是一段由纯模板或知识检索直接生成的较长回复内容，用于验证自动分片流式推送。"
+    ctx = NodeContext(db=None, emit=fake_emit, variables={"start": {"q": "test"}})
+    res = await run_answer(node("ans_1", "answer", {"answer": long_text}), ctx)
+    assert res == {"answer": long_text}
+    assert ctx.has_streamed_text is True
+    token_events = [e for e in emitted if e[0] == "node_token"]
+    assert len(token_events) > 1
+    assert all(e[1]["node_type"] == "answer" for e in token_events)
+    assert "".join(e[1]["content"] for e in token_events) == long_text

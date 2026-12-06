@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton, NInput, NInputNumber, NProgress, NSpin, NSwitch, useMessage } from 'naive-ui'
 import BlockIcon from '@/components/workflow/BlockIcon.vue'
@@ -8,7 +8,7 @@ import { getOrCreateWebAppUserId, webappApi } from '@/api/webapp'
 import type { WebAppMeta } from '@/types'
 import { useThemeStore } from '@/stores/theme'
 import { formatDate, formatDuration, formatNumber } from '@/utils/format'
-import { renderMarkdown } from '@/utils/markdown'
+import { handleMarkdownCopyClick, renderMarkdown } from '@/utils/markdown'
 
 interface StepTrace {
   node_id: string
@@ -27,6 +27,7 @@ interface BatchTask {
   outputs?: Record<string, any>
   error?: string
   duration_ms?: number
+  expanded?: boolean
 }
 
 interface SavedResultItem {
@@ -53,6 +54,8 @@ const currentTab = ref<'create' | 'batch' | 'saved'>('create')
 const formInputs = reactive<Record<string, any>>({})
 const running = ref(false)
 const streamText = ref('')
+const streamReasoning = ref('')
+const reasoningOpen = ref(true)
 const runOutputs = ref<Record<string, any> | null>(null)
 const runError = ref('')
 const runDuration = ref(0)
@@ -60,6 +63,8 @@ const runTokens = ref(0)
 const steps = ref<StepTrace[]>([])
 const stepsExpanded = ref(false)
 const resultMode = ref<'markdown' | 'json'>('markdown')
+const resultScrollRef = ref<HTMLDivElement | null>(null)
+const isDraggingCsv = ref(false)
 let streamHandle: { abort: () => void } | null = null
 
 // 批量运行状态
@@ -70,6 +75,7 @@ const batchAbort = ref(false)
 
 // 本地收藏结果
 const savedList = ref<SavedResultItem[]>([])
+const selectedSavedId = ref('')
 
 const displayTitle = computed(() => meta.value?.site_config?.title || meta.value?.name || 'Web 应用')
 const displayDesc = computed(() => meta.value?.site_config?.description || meta.value?.description || '')
@@ -86,6 +92,12 @@ const primaryOutputText = computed(() => {
   return ''
 })
 
+const activeRunningStep = computed(() => steps.value.find((s) => s.status === 'running'))
+
+const selectedSavedItem = computed(
+  () => savedList.value.find((x) => x.id === selectedSavedId.value) || savedList.value[0] || null,
+)
+
 const batchDoneCount = computed(
   () => batchTasks.value.filter((t) => t.status === 'succeeded' || t.status === 'failed').length,
 )
@@ -101,8 +113,10 @@ function loadSaved() {
   try {
     const raw = localStorage.getItem(savedStorageKey())
     savedList.value = raw ? JSON.parse(raw) : []
+    selectedSavedId.value = savedList.value[0]?.id || ''
   } catch {
     savedList.value = []
+    selectedSavedId.value = ''
   }
 }
 
@@ -116,6 +130,16 @@ function resetForm() {
     else if (p.type === 'boolean') formInputs[p.name] = Boolean(p.default)
     else formInputs[p.name] = p.default ?? ''
   }
+}
+
+function scrollResultToBottom() {
+  nextTick(() => {
+    const el = resultScrollRef.value
+    if (!el) return
+    if (el.scrollHeight - el.scrollTop - el.clientHeight <= 120) {
+      el.scrollTop = el.scrollHeight
+    }
+  })
 }
 
 async function initMeta() {
@@ -164,6 +188,8 @@ function startRun() {
 
   running.value = true
   streamText.value = ''
+  streamReasoning.value = ''
+  reasoningOpen.value = true
   runOutputs.value = null
   runError.value = ''
   runDuration.value = 0
@@ -178,19 +204,34 @@ function startRun() {
       onEvent: (ev) => {
         const d = ev.data || {}
         if (ev.event === 'node_started') {
-          steps.value.push({
-            node_id: d.node_id,
-            node_type: d.node_type || 'llm',
-            title: d.title || d.node_id,
-            status: 'running',
-          })
+          if (!steps.value.some((s) => s.node_id === d.node_id)) {
+            steps.value.push({
+              node_id: d.node_id,
+              node_type: d.node_type || 'llm',
+              title: d.title || d.node_id,
+              status: 'running',
+            })
+          }
+        } else if (ev.event === 'node_reasoning') {
+          streamReasoning.value += d.content || ''
+          scrollResultToBottom()
         } else if (ev.event === 'node_token') {
           streamText.value += d.content || ''
+          scrollResultToBottom()
         } else if (ev.event === 'node_completed') {
           const st = steps.value.find((s) => s.node_id === d.node_id)
           if (st) {
             st.status = 'succeeded'
             st.duration_ms = d.duration_ms
+          }
+          if (
+            d.node_type === 'answer' &&
+            typeof d.outputs?.answer === 'string' &&
+            d.outputs.answer.trim() &&
+            d.outputs.answer !== streamText.value
+          ) {
+            streamText.value = d.outputs.answer
+            scrollResultToBottom()
           }
         } else if (ev.event === 'node_failed') {
           const st = steps.value.find((s) => s.node_id === d.node_id)
@@ -223,6 +264,13 @@ function stopRun() {
   running.value = false
 }
 
+function onFormKeydown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    e.preventDefault()
+    startRun()
+  }
+}
+
 async function copyOutput(txt?: string) {
   const content = txt ?? (primaryOutputText.value || JSON.stringify(runOutputs.value || {}, null, 2))
   if (!content) return
@@ -232,20 +280,29 @@ async function copyOutput(txt?: string) {
 
 function saveCurrentResult() {
   if (!runOutputs.value && !streamText.value) return
-  savedList.value.unshift({
+  const item: SavedResultItem = {
     id: `save_${Date.now().toString(36)}`,
     inputs: { ...formInputs },
     text: primaryOutputText.value,
     outputs: runOutputs.value || {},
     created_at: new Date().toISOString(),
-  })
+  }
+  savedList.value.unshift(item)
+  selectedSavedId.value = item.id
   persistSaved()
   message.success('已保存到「已保存」列表')
 }
 
 function deleteSaved(id: string) {
   savedList.value = savedList.value.filter((x) => x.id !== id)
+  if (selectedSavedId.value === id) {
+    selectedSavedId.value = savedList.value[0]?.id || ''
+  }
   persistSaved()
+}
+
+function onMarkdownClick(e: MouseEvent) {
+  handleMarkdownCopyClick(e, () => message.success('已复制代码'))
 }
 
 function downloadCsvTemplate() {
@@ -285,31 +342,46 @@ function parseCsvLine(line: string): string[] {
   return out
 }
 
+async function processCsvFile(file: File) {
+  const text = (await file.text()).replace(/^\uFEFF/, '')
+  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0)
+  if (lines.length < 2) {
+    message.warning('CSV 至少需要表头和一行数据')
+    return
+  }
+  const headers = parseCsvLine(lines[0])
+  const tasks: BatchTask[] = []
+  for (let i = 1; i < lines.length; i++) {
+    const cells = parseCsvLine(lines[i])
+    const obj: Record<string, any> = {}
+    headers.forEach((h, idx) => {
+      obj[h] = cells[idx] ?? ''
+    })
+    tasks.push({ index: i, inputs: obj, status: 'pending', text: '', expanded: false })
+  }
+  batchTasks.value = tasks
+  message.success(`已解析 ${tasks.length} 条待运行任务`)
+}
+
 async function onCsvSelected(e: Event) {
   const file = (e.target as HTMLInputElement).files?.[0]
   if (!file) return
   try {
-    const text = (await file.text()).replace(/^\uFEFF/, '')
-    const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0)
-    if (lines.length < 2) {
-      message.warning('CSV 至少需要表头和一行数据')
-      return
-    }
-    const headers = parseCsvLine(lines[0])
-    const tasks: BatchTask[] = []
-    for (let i = 1; i < lines.length; i++) {
-      const cells = parseCsvLine(lines[i])
-      const obj: Record<string, any> = {}
-      headers.forEach((h, idx) => {
-        obj[h] = cells[idx] ?? ''
-      })
-      tasks.push({ index: i, inputs: obj, status: 'pending', text: '' })
-    }
-    batchTasks.value = tasks
-    message.success(`已解析 ${tasks.length} 条待运行任务`)
+    await processCsvFile(file)
   } finally {
     if (csvInput.value) csvInput.value.value = ''
   }
+}
+
+async function onCsvDrop(e: DragEvent) {
+  isDraggingCsv.value = false
+  const file = e.dataTransfer?.files?.[0]
+  if (!file) return
+  if (!file.name.toLowerCase().endsWith('.csv')) {
+    message.warning('请上传 .csv 格式文件')
+    return
+  }
+  await processCsvFile(file)
 }
 
 async function executeBatch(onlyFailed = false) {
@@ -372,82 +444,94 @@ onBeforeUnmount(() => streamHandle?.abort())
 
 <template>
   <div class="h-screen w-screen overflow-hidden flex flex-col bg-canvas text-ink">
-    <div v-if="loading" class="flex-1 flex items-center justify-center"><NSpin size="large" /></div>
+    <!-- 加载态 -->
+    <div v-if="loading" class="flex-1 flex flex-col items-center justify-center gap-3">
+      <NSpin size="large" />
+      <span class="text-[13px] text-muted">正在加载工作流应用…</span>
+    </div>
 
-    <!-- 异常状态页（链接失效/未发布/停用） -->
+    <!-- 异常状态页 -->
     <div v-else-if="loadError" class="flex-1 flex items-center justify-center p-6">
-      <div class="la-card max-w-[440px] w-full p-8 text-center space-y-3">
+      <div class="la-card max-w-[440px] w-full p-8 text-center space-y-4">
         <div class="w-12 h-12 rounded-2xl bg-inset mx-auto flex items-center justify-center text-muted">
           <LaIcon name="warn" :size="24" />
         </div>
-        <h1 class="text-[17px] font-semibold text-ink m-0">无法访问该 Web 应用</h1>
-        <p class="text-[13px] text-muted m-0">{{ loadError }}</p>
+        <div class="space-y-1.5">
+          <h1 class="text-[18px] font-semibold text-ink m-0">无法访问该 Web 应用</h1>
+          <p class="text-[13.5px] text-muted m-0">{{ loadError }}</p>
+        </div>
+        <NButton size="small" @click="initMeta">
+          <template #icon><LaIcon name="refresh" :size="14" /></template>
+          重新加载
+        </NButton>
       </div>
     </div>
 
-    <!-- 主布局（1:1 Dify share/text-generation） -->
     <template v-else-if="meta">
+      <!-- 顶部单行应用栏 -->
+      <header class="h-[56px] shrink-0 px-4 sm:px-6 border-b border-line bg-elevated/90 backdrop-blur-md flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3 min-w-0">
+          <span
+            class="w-8 h-8 rounded-[9px] shrink-0 flex items-center justify-center text-[17px] border border-black/5 shadow-[inset_0_1px_0_rgba(255,255,255,0.4)]"
+            :style="{ background: meta.icon_bg || '#EEF2FF' }"
+          >
+            {{ meta.icon || '⚡' }}
+          </span>
+          <h1 class="text-[15px] font-semibold text-ink truncate m-0">{{ displayTitle }}</h1>
+          <span v-if="meta.version" class="hidden sm:inline-block text-[11.5px] text-muted tabular-nums">
+            v{{ meta.version }}
+          </span>
+        </div>
+
+        <!-- 分段模式切换 -->
+        <div class="inline-flex p-1 rounded-[9px] bg-inset border border-line shrink-0">
+          <button
+            v-for="tab in [
+              { key: 'create', label: '单次运行' },
+              { key: 'batch', label: '批量运行' },
+              { key: 'saved', label: `已保存 (${savedList.length})` },
+            ]"
+            :key="tab.key"
+            type="button"
+            class="px-3 h-7 rounded-[6px] text-[12.5px] font-medium transition-colors"
+            :class="
+              currentTab === tab.key
+                ? 'bg-elevated text-ink shadow-xs font-semibold'
+                : 'text-muted hover:text-ink'
+            "
+            @click="currentTab = tab.key as any"
+          >
+            {{ tab.label }}
+          </button>
+        </div>
+
+        <button
+          type="button"
+          class="w-8 h-8 rounded-[8px] flex items-center justify-center text-muted hover:text-ink hover:bg-inset shrink-0"
+          :title="themeStore.isDark ? '切换浅色模式' : '切换深色模式'"
+          @click="themeStore.toggle()"
+        >
+          <LaIcon :name="themeStore.isDark ? 'sun' : 'moon'" :size="16" />
+        </button>
+      </header>
+
+      <!-- 主工作区 -->
       <div class="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
-        <!-- 左侧栏：应用头 + 单次/批量/已保存 + 表单 -->
-        <aside class="w-full md:w-[410px] lg:w-[440px] shrink-0 border-b md:border-b-0 md:border-r border-line bg-elevated flex flex-col max-h-[52vh] md:max-h-none">
-          <div class="px-5 pt-5 pb-3 border-b border-line">
-            <div class="flex items-start justify-between gap-3">
-              <div class="flex items-center gap-3 min-w-0">
-                <span
-                  class="w-10 h-10 rounded-[11px] shrink-0 flex items-center justify-center text-[20px] border border-black/5"
-                  :style="{ background: meta.icon_bg || '#EEF2FF' }"
-                >
-                  {{ meta.icon || '⚡' }}
-                </span>
-                <div class="min-w-0">
-                  <h1 class="text-[16px] font-semibold text-ink truncate m-0">{{ displayTitle }}</h1>
-                  <p v-if="displayDesc" class="text-[12px] text-muted line-clamp-2 mt-0.5 mb-0">
-                    {{ displayDesc }}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                class="w-8 h-8 rounded-[8px] flex items-center justify-center text-muted hover:text-ink hover:bg-inset shrink-0"
-                :title="themeStore.isDark ? '切换浅色模式' : '切换深色模式'"
-                @click="themeStore.toggle()"
-              >
-                <LaIcon :name="themeStore.isDark ? 'sun' : 'moon'" :size="16" />
-              </button>
-            </div>
-
-            <!-- 三 Tab 切换 -->
-            <div class="grid grid-cols-3 gap-1 p-1 rounded-[9px] bg-inset border border-line mt-4">
-              <button
-                v-for="tab in [
-                  { key: 'create', label: '单次运行' },
-                  { key: 'batch', label: '批量运行' },
-                  { key: 'saved', label: `已保存 (${savedList.length})` },
-                ]"
-                :key="tab.key"
-                type="button"
-                class="h-7 rounded-[6px] text-[12.5px] font-medium transition-colors"
-                :class="
-                  currentTab === tab.key
-                    ? 'bg-elevated text-ink shadow-xs font-semibold'
-                    : 'text-muted hover:text-ink'
-                "
-                @click="currentTab = tab.key as any"
-              >
-                {{ tab.label }}
-              </button>
-            </div>
-          </div>
-
-          <div class="flex-1 min-h-0 overflow-y-auto p-5">
-            <!-- Tab 1: 单次运行表单 -->
+        <!-- 左侧参数 / 控制栏 -->
+        <aside class="w-full md:w-[400px] lg:w-[420px] shrink-0 border-b md:border-b-0 md:border-r border-line bg-elevated flex flex-col max-h-[48vh] md:max-h-none">
+          <div class="flex-1 min-h-0 overflow-y-auto p-5" @keydown="onFormKeydown">
+            <!-- Tab 1: 单次运行 -->
             <template v-if="currentTab === 'create'">
-              <div v-if="!startParams.length" class="p-4 rounded-[10px] bg-subtle border border-line text-[12.5px] text-muted">
-                该工作流无需填写额外输入参数，可直接点击下方「运行」。
+              <p v-if="displayDesc" class="text-[13px] text-muted mt-0 mb-4 leading-relaxed">
+                {{ displayDesc }}
+              </p>
+
+              <div v-if="!startParams.length" class="p-4 rounded-[10px] bg-subtle border border-line text-[13px] text-muted">
+                该工作流无需填写额外输入参数，可直接点击下方「开始运行」。
               </div>
-              <div v-else class="space-y-3.5">
+              <div v-else class="space-y-4">
                 <div v-for="p in startParams" :key="p.name">
-                  <label class="flex items-center gap-1 text-[12.5px] font-medium text-ink mb-1.5">
+                  <label class="flex items-center gap-1 text-[13px] font-medium text-ink mb-1.5">
                     <span>{{ p.description || p.name }}</span>
                     <span v-if="p.required" class="text-red-500">*</span>
                   </label>
@@ -459,33 +543,16 @@ onBeforeUnmount(() => streamHandle?.abort())
                   />
                   <div v-else-if="p.type === 'boolean'" class="flex items-center gap-2">
                     <NSwitch v-model:value="formInputs[p.name]" :round="false" />
-                    <span class="text-[12.5px] text-muted">{{ formInputs[p.name] ? '是' : '否' }}</span>
+                    <span class="text-[13px] text-muted">{{ formInputs[p.name] ? '是' : '否' }}</span>
                   </div>
                   <NInput
                     v-else
                     v-model:value="formInputs[p.name]"
                     type="textarea"
-                    :autosize="{ minRows: 2, maxRows: 6 }"
+                    :autosize="{ minRows: 2, maxRows: 7 }"
                     :placeholder="`请输入 ${p.description || p.name}`"
                   />
                 </div>
-              </div>
-
-              <div class="flex items-center gap-2 mt-5">
-                <NButton @click="resetForm">清空</NButton>
-                <NButton
-                  v-if="!running"
-                  type="primary"
-                  class="flex-1"
-                  @click="startRun"
-                >
-                  <template #icon><LaIcon name="play" :size="14" /></template>
-                  运行
-                </NButton>
-                <NButton v-else type="error" class="flex-1" @click="stopRun">
-                  <template #icon><LaIcon name="stop" :size="14" /></template>
-                  停止生成
-                </NButton>
               </div>
             </template>
 
@@ -493,8 +560,8 @@ onBeforeUnmount(() => streamHandle?.abort())
             <template v-else-if="currentTab === 'batch'">
               <div class="space-y-4">
                 <div class="p-4 rounded-[10px] bg-subtle border border-line space-y-2.5">
-                  <div class="text-[13px] font-medium text-ink">1. 下载并填写 CSV 模板</div>
-                  <p class="text-[12px] text-muted m-0">
+                  <div class="text-[13.5px] font-medium text-ink">1. 下载并填写 CSV 模板</div>
+                  <p class="text-[12.5px] text-muted m-0 leading-relaxed">
                     表头对应工作流开始节点的输入变量，每行代表一次独立执行。
                   </p>
                   <NButton size="small" @click="downloadCsvTemplate">
@@ -503,88 +570,114 @@ onBeforeUnmount(() => streamHandle?.abort())
                   </NButton>
                 </div>
 
-                <div class="p-4 rounded-[10px] bg-subtle border border-line space-y-2.5">
-                  <div class="text-[13px] font-medium text-ink">2. 上传 CSV 数据文件</div>
+                <div
+                  class="p-5 rounded-[12px] border border-dashed transition-colors text-center space-y-2.5 cursor-pointer"
+                  :class="isDraggingCsv ? 'border-primary bg-primary/5' : 'border-line bg-subtle hover:border-primary/50'"
+                  @dragover.prevent="isDraggingCsv = true"
+                  @dragleave="isDraggingCsv = false"
+                  @drop.prevent="onCsvDrop"
+                  @click="csvInput?.click()"
+                >
                   <input ref="csvInput" type="file" accept=".csv" class="hidden" @change="onCsvSelected" />
-                  <NButton size="small" @click="csvInput?.click()">
-                    <template #icon><LaIcon name="upload" :size="14" /></template>
-                    选择 CSV 文件
-                  </NButton>
-                  <div v-if="batchTasks.length" class="text-[12px] text-primary font-medium">
-                    已就绪 {{ batchTasks.length }} 条任务
+                  <div class="w-10 h-10 rounded-xl bg-elevated border border-line mx-auto flex items-center justify-center text-muted">
+                    <LaIcon name="upload" :size="18" />
                   </div>
-                </div>
-
-                <div class="flex items-center gap-2">
-                  <NButton
-                    v-if="!batchRunning"
-                    type="primary"
-                    block
-                    :disabled="!batchTasks.length"
-                    @click="executeBatch(false)"
-                  >
-                    <template #icon><LaIcon name="play" :size="14" /></template>
-                    开始批量运行
-                  </NButton>
-                  <NButton v-else type="error" block @click="batchAbort = true">
-                    停止批量任务
-                  </NButton>
+                  <div class="text-[13.5px] font-medium text-ink">2. 拖放或点击上传 CSV 文件</div>
+                  <div class="text-[12px] text-muted">
+                    <span v-if="batchTasks.length" class="text-primary font-medium">
+                      已就绪 {{ batchTasks.length }} 条任务
+                    </span>
+                    <span v-else>仅支持 .csv 格式</span>
+                  </div>
                 </div>
               </div>
             </template>
 
             <!-- Tab 3: 已保存列表 -->
             <template v-else>
-              <div v-if="!savedList.length" class="py-12 text-center text-[12.5px] text-muted">
-                暂无保存的结果，在右侧生成结果后点击「保存」即可收藏到这里。
+              <div v-if="!savedList.length" class="py-12 text-center text-[13px] text-muted">
+                暂无保存的结果，运行生成后点击右上角「保存」即可收藏到这里。
               </div>
-              <div v-else class="space-y-3">
+              <div v-else class="space-y-2">
                 <div
                   v-for="item in savedList"
                   :key="item.id"
-                  class="p-3.5 rounded-[10px] border border-line bg-subtle/60 space-y-2"
+                  class="group p-3.5 rounded-[10px] border cursor-pointer transition-colors space-y-1.5"
+                  :class="
+                    selectedSavedItem?.id === item.id
+                      ? 'border-primary bg-primary/5'
+                      : 'border-line bg-subtle/50 hover:bg-subtle'
+                  "
+                  @click="selectedSavedId = item.id"
                 >
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-[11px] text-muted">{{ formatDate(item.created_at) }}</span>
-                    <div class="flex items-center gap-1">
-                      <NButton size="tiny" quaternary @click="copyOutput(item.text || JSON.stringify(item.outputs, null, 2))">
-                        <template #icon><LaIcon name="copy" :size="12" /></template>
-                      </NButton>
-                      <NButton size="tiny" quaternary @click="deleteSaved(item.id)">
-                        <template #icon><LaIcon name="trash" :size="12" /></template>
-                      </NButton>
-                    </div>
+                    <span class="text-[11.5px] text-muted tabular-nums">{{ formatDate(item.created_at) }}</span>
+                    <button
+                      type="button"
+                      class="w-6 h-6 rounded flex items-center justify-center text-muted hover:text-red-500 hover:bg-elevated"
+                      title="删除"
+                      @click.stop="deleteSaved(item.id)"
+                    >
+                      <LaIcon name="trash" :size="12" />
+                    </button>
                   </div>
-                  <div class="text-[12.5px] text-ink line-clamp-4 whitespace-pre-wrap">
-                    {{ item.text || JSON.stringify(item.outputs, null, 2) }}
+                  <div class="text-[13px] text-ink line-clamp-2 leading-snug">
+                    {{ item.text || JSON.stringify(item.outputs) }}
                   </div>
                 </div>
               </div>
             </template>
           </div>
 
-          <div
-            v-if="meta.site_config?.copyright"
-            class="px-5 py-2.5 border-t border-line text-[11.5px] text-muted truncate"
-          >
-            {{ meta.site_config.copyright }}
+          <!-- 左侧底部固定操作栏 -->
+          <div v-if="currentTab !== 'saved'" class="p-4 border-t border-line bg-elevated space-y-2">
+            <div v-if="currentTab === 'create'" class="flex items-center gap-2">
+              <NButton @click="resetForm">重置</NButton>
+              <NButton v-if="!running" type="primary" class="flex-1" @click="startRun">
+                <template #icon><LaIcon name="play" :size="14" /></template>
+                开始运行
+              </NButton>
+              <NButton v-else type="error" class="flex-1" @click="stopRun">
+                <template #icon><LaIcon name="stop" :size="14" /></template>
+                停止生成
+              </NButton>
+            </div>
+            <div v-else-if="currentTab === 'batch'" class="flex items-center gap-2">
+              <NButton
+                v-if="!batchRunning"
+                type="primary"
+                block
+                :disabled="!batchTasks.length"
+                @click="executeBatch(false)"
+              >
+                <template #icon><LaIcon name="play" :size="14" /></template>
+                开始批量运行
+              </NButton>
+              <NButton v-else type="error" block @click="batchAbort = true">
+                停止批量任务
+              </NButton>
+            </div>
           </div>
         </aside>
 
-        <!-- 右侧结果面板 -->
-        <main class="flex-1 min-w-0 h-full overflow-y-auto p-6">
+        <!-- 右侧结果阅读舞台 -->
+        <main
+          ref="resultScrollRef"
+          class="flex-1 min-w-0 h-full overflow-y-auto px-5 sm:px-8 py-6 bg-surface"
+          @click="onMarkdownClick"
+        >
           <!-- 批量运行结果区 -->
           <template v-if="currentTab === 'batch'">
             <div v-if="!batchTasks.length" class="h-full flex flex-col items-center justify-center text-center text-muted">
               <LaIcon name="table" :size="36" class="mb-3 opacity-50" />
-              <div class="text-[14px] font-medium text-ink">批量生成结果将展示在这里</div>
-              <div class="text-[12.5px] mt-1">请在左侧下载模板并上传 CSV 后开始运行</div>
+              <div class="text-[15px] font-medium text-ink">批量生成结果将展示在这里</div>
+              <div class="text-[13px] mt-1">请在左侧下载模板并上传 CSV 后开始运行</div>
             </div>
 
             <div v-else class="max-w-[860px] mx-auto space-y-4">
               <div class="la-card p-4 flex flex-wrap items-center justify-between gap-3">
                 <div class="flex-1 min-w-[200px] space-y-1.5">
-                  <div class="flex items-center justify-between text-[12.5px]">
+                  <div class="flex items-center justify-between text-[13px]">
                     <span class="font-medium text-ink">执行进度 ({{ batchDoneCount }} / {{ batchTasks.length }})</span>
                     <span class="text-muted tabular-nums">{{ batchPercent }}%</span>
                   </div>
@@ -605,15 +698,15 @@ onBeforeUnmount(() => streamHandle?.abort())
                 </div>
               </div>
 
-              <div v-for="task in batchTasks" :key="task.index" class="la-card p-4 space-y-2">
-                <div class="flex items-center justify-between text-[12px]">
+              <div v-for="task in batchTasks" :key="task.index" class="la-card p-4 space-y-2.5">
+                <div class="flex items-center justify-between text-[13px]">
                   <span class="font-semibold text-ink">任务 #{{ task.index }}</span>
-                  <div class="flex items-center gap-2">
-                    <span v-if="task.duration_ms" class="text-muted tabular-nums">
+                  <div class="flex items-center gap-2.5">
+                    <span v-if="task.duration_ms" class="text-muted tabular-nums text-[12px]">
                       {{ formatDuration(task.duration_ms) }}
                     </span>
                     <span
-                      class="px-2 py-0.5 rounded-full text-[11px] font-medium"
+                      class="px-2 py-0.5 rounded-full text-[11.5px] font-medium"
                       :class="
                         task.status === 'succeeded'
                           ? 'bg-emerald-500/15 text-emerald-500'
@@ -639,58 +732,113 @@ onBeforeUnmount(() => streamHandle?.abort())
                 <div class="text-[12px] text-muted font-mono truncate">
                   输入：{{ JSON.stringify(task.inputs) }}
                 </div>
-                <div v-if="task.error" class="text-[12.5px] text-red-500">{{ task.error }}</div>
-                <div v-else-if="task.text" class="text-[13px] text-ink whitespace-pre-wrap bg-subtle p-3 rounded-[8px] border border-line">
+                <div v-if="task.error" class="text-[13px] text-red-500">{{ task.error }}</div>
+                <div
+                  v-else-if="task.text"
+                  class="text-[13.5px] text-ink whitespace-pre-wrap bg-subtle p-3 rounded-[8px] border border-line"
+                  :class="task.expanded ? '' : 'line-clamp-5'"
+                >
                   {{ task.text }}
                 </div>
+                <button
+                  v-if="task.text && task.text.length > 240"
+                  type="button"
+                  class="text-[12px] text-primary hover:underline"
+                  @click="task.expanded = !task.expanded"
+                >
+                  {{ task.expanded ? '收起内容' : '展开全部' }}
+                </button>
               </div>
+            </div>
+          </template>
+
+          <!-- 已保存详情阅读区 -->
+          <template v-else-if="currentTab === 'saved'">
+            <div v-if="!selectedSavedItem" class="h-full flex flex-col items-center justify-center text-center text-muted">
+              <LaIcon name="bookmark" :size="36" class="mb-3 opacity-50" />
+              <div class="text-[15px] font-medium text-ink">暂无已保存的生成结果</div>
+              <div class="text-[13px] mt-1">在单次运行生成结果后点击「保存」，即可在此处完整回顾</div>
+            </div>
+
+            <div v-else class="max-w-[820px] mx-auto space-y-5">
+              <div class="flex items-center justify-between gap-3 pb-3 border-b border-line">
+                <span class="text-[13px] text-muted tabular-nums">
+                  保存于 {{ formatDate(selectedSavedItem.created_at) }}
+                </span>
+                <NButton
+                  size="small"
+                  @click="copyOutput(selectedSavedItem.text || JSON.stringify(selectedSavedItem.outputs, null, 2))"
+                >
+                  <template #icon><LaIcon name="copy" :size="13" /></template>
+                  复制全文
+                </NButton>
+              </div>
+
+              <div v-if="Object.keys(selectedSavedItem.inputs || {}).length" class="p-3.5 rounded-[10px] bg-subtle border border-line">
+                <div class="text-[12px] font-medium text-muted mb-1.5">输入参数快照</div>
+                <div class="text-[12.5px] font-mono text-ink-2 break-all">
+                  {{ JSON.stringify(selectedSavedItem.inputs) }}
+                </div>
+              </div>
+
+              <div
+                v-if="selectedSavedItem.text"
+                class="la-markdown"
+                v-html="renderMarkdown(selectedSavedItem.text)"
+              />
+              <pre
+                v-else
+                class="p-4 rounded-[10px] bg-subtle border border-line text-[12.5px] font-mono overflow-x-auto m-0"
+              >{{ JSON.stringify(selectedSavedItem.outputs, null, 2) }}</pre>
             </div>
           </template>
 
           <!-- 单次运行结果区 -->
           <template v-else>
             <div
-              v-if="!running && !streamText && !runOutputs && !runError"
+              v-if="!running && !streamText && !streamReasoning && !runOutputs && !runError"
               class="h-full flex flex-col items-center justify-center text-center text-muted"
             >
               <div
-                class="w-14 h-14 rounded-2xl flex items-center justify-center text-[28px] mb-3 border border-black/5"
+                class="w-14 h-14 rounded-2xl flex items-center justify-center text-[28px] mb-4 border border-black/5 shadow-xs"
                 :style="{ background: meta.icon_bg || '#EEF2FF' }"
               >
                 {{ meta.icon || '⚡' }}
               </div>
-              <div class="text-[15px] font-semibold text-ink">{{ displayTitle }}</div>
-              <div class="text-[12.5px] mt-1 max-w-[360px]">
-                {{ displayDesc || '请在左侧填写输入参数并点击「运行」，结果将实时生成在右侧。' }}
+              <div class="text-[17px] font-semibold text-ink">{{ displayTitle }}</div>
+              <div class="text-[13.5px] mt-1.5 max-w-[400px] leading-relaxed">
+                {{ displayDesc || '请在左侧填写输入参数并点击「开始运行」，结果将实时流式展示在此处。' }}
               </div>
             </div>
 
-            <div v-else class="max-w-[820px] mx-auto la-card p-5 space-y-4">
+            <div v-else class="max-w-[820px] mx-auto space-y-5">
+              <!-- 结果头部栏 -->
               <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-line">
-                <div class="flex items-center gap-2 text-[12.5px]">
+                <div class="flex items-center gap-2.5 text-[13px]">
                   <span class="font-semibold text-ink">生成结果</span>
-                  <span v-if="running" class="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[11px]">
-                    生成中...
+                  <span v-if="running" class="inline-flex items-center gap-1.5 text-primary text-[12.5px]">
+                    <span class="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                    流式生成中
                   </span>
-                  <span v-else-if="runDuration" class="text-muted text-[12px] tabular-nums">
-                    耗时 {{ formatDuration(runDuration) }}
-                    <span v-if="runTokens"> · {{ formatNumber(runTokens) }} Tokens</span>
+                  <span v-else-if="runDuration" class="text-muted text-[12.5px] tabular-nums">
+                    {{ formatDuration(runDuration) }}
+                    <span v-if="runTokens"> · {{ formatNumber(runTokens) }} tokens</span>
                   </span>
                 </div>
 
-                <div class="flex items-center gap-1.5">
-                  <div class="inline-flex p-0.5 rounded-[7px] bg-inset border border-line mr-1">
+                <div class="flex items-center gap-2">
+                  <div class="inline-flex p-0.5 rounded-[7px] bg-inset border border-line">
                     <button
                       type="button"
-                      class="px-2 py-0.5 rounded-[5px] text-[11.5px]"
+                      class="px-2.5 py-0.5 rounded-[5px] text-[12px]"
                       :class="resultMode === 'markdown' ? 'bg-elevated text-ink font-medium shadow-xs' : 'text-muted'"
                       @click="resultMode = 'markdown'"
                     >
-                      文本
+                      排版
                     </button>
                     <button
                       type="button"
-                      class="px-2 py-0.5 rounded-[5px] text-[11.5px]"
+                      class="px-2.5 py-0.5 rounded-[5px] text-[12px]"
                       :class="resultMode === 'json' ? 'bg-elevated text-ink font-medium shadow-xs' : 'text-muted'"
                       @click="resultMode = 'json'"
                     >
@@ -709,49 +857,84 @@ onBeforeUnmount(() => streamHandle?.abort())
               </div>
 
               <!-- 可折叠节点过程 -->
-              <div v-if="showWorkflowSteps && steps.length" class="rounded-[10px] border border-line bg-subtle/60 overflow-hidden">
+              <div v-if="showWorkflowSteps && steps.length" class="rounded-[10px] border border-line bg-elevated/80 overflow-hidden">
                 <button
                   type="button"
-                  class="w-full px-3.5 py-2 flex items-center justify-between text-[12px] font-medium text-ink-2 hover:bg-inset/60"
+                  class="w-full px-3.5 py-2 flex items-center justify-between text-[12.5px] font-medium text-ink-2 hover:bg-inset/60"
                   @click="stepsExpanded = !stepsExpanded"
                 >
-                  <span>工作流执行过程 ({{ steps.length }} 步)</span>
+                  <span class="flex items-center gap-2">
+                    <span v-if="activeRunningStep" class="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                    <span>
+                      {{ activeRunningStep ? `正在执行：${activeRunningStep.title}` : `工作流执行过程 (${steps.length} 步)` }}
+                    </span>
+                  </span>
                   <LaIcon :name="stepsExpanded ? 'chevronDown' : 'chevronRight'" :size="14" />
                 </button>
-                <div v-if="stepsExpanded" class="px-3.5 pb-3 pt-1 space-y-1.5 border-t border-line">
+                <div v-if="stepsExpanded" class="px-3.5 pb-3 pt-1.5 space-y-1.5 border-t border-line">
                   <div
                     v-for="st in steps"
                     :key="st.node_id"
-                    class="flex items-center justify-between text-[12px] py-1"
+                    class="flex items-center justify-between text-[12.5px] py-1"
                   >
                     <div class="flex items-center gap-2 min-w-0">
                       <BlockIcon :type="st.node_type" size="xs" />
                       <span class="text-ink truncate">{{ st.title }}</span>
                     </div>
-                    <div class="flex items-center gap-2 shrink-0 text-muted">
-                      <span v-if="st.duration_ms" class="tabular-nums">{{ formatDuration(st.duration_ms) }}</span>
-                      <span>{{ st.status === 'succeeded' ? '✓' : st.status === 'failed' ? '✕' : '…' }}</span>
+                    <div class="flex items-center gap-2 shrink-0 text-muted tabular-nums">
+                      <span v-if="st.duration_ms">{{ formatDuration(st.duration_ms) }}</span>
+                      <span
+                        :class="
+                          st.status === 'succeeded'
+                            ? 'text-emerald-500'
+                            : st.status === 'failed'
+                              ? 'text-red-500'
+                              : 'text-primary'
+                        "
+                      >
+                        {{ st.status === 'succeeded' ? '✓' : st.status === 'failed' ? '✕' : '…' }}
+                      </span>
                     </div>
                   </div>
+                </div>
+              </div>
+
+              <!-- 深度思考折叠区 -->
+              <div v-if="streamReasoning" class="border-l-2 border-line pl-3.5 py-0.5 space-y-1">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1.5 text-[12.5px] text-muted hover:text-ink"
+                  @click="reasoningOpen = !reasoningOpen"
+                >
+                  <LaIcon name="brain" :size="13" />
+                  <span>深度思考</span>
+                  <LaIcon :name="reasoningOpen ? 'chevronDown' : 'chevronRight'" :size="12" />
+                </button>
+                <div v-if="reasoningOpen" class="text-[13px] leading-[1.65] text-muted whitespace-pre-wrap break-words">
+                  {{ streamReasoning }}
                 </div>
               </div>
 
               <div
                 v-if="runError"
                 role="alert"
-                class="p-3 rounded-[9px] bg-red-500/10 border border-red-400/30 text-[13px] text-red-500"
+                class="p-3.5 rounded-[10px] bg-red-500/10 border border-red-400/30 text-[13.5px] text-red-500"
               >
                 {{ runError }}
               </div>
 
-              <div
-                v-if="resultMode === 'markdown' && primaryOutputText"
-                class="la-md text-[14px] leading-[1.7] text-ink"
-                v-html="renderMarkdown(primaryOutputText)"
-              />
+              <div v-if="resultMode === 'markdown'">
+                <div v-if="primaryOutputText" class="text-ink">
+                  <div class="la-markdown" v-html="renderMarkdown(primaryOutputText)" />
+                  <span v-if="running" class="la-stream-cursor" aria-hidden="true" />
+                </div>
+                <div v-else-if="running" class="la-typing py-2">
+                  <i /><i /><i />
+                </div>
+              </div>
               <pre
                 v-else-if="runOutputs"
-                class="p-3.5 rounded-[10px] bg-subtle border border-line text-[12px] font-mono overflow-x-auto m-0"
+                class="p-4 rounded-[10px] bg-subtle border border-line text-[12.5px] font-mono overflow-x-auto m-0"
               >{{ JSON.stringify(runOutputs, null, 2) }}</pre>
             </div>
           </template>

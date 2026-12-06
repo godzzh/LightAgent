@@ -30,7 +30,12 @@ const message = useMessage()
 const dialog = useDialog()
 
 const datasetId = computed(() => route.params.id as string)
-const sidebarCollapsed = ref(false)
+const sidebarCollapsed = ref(localStorage.getItem('la-kb-sidebar-collapsed') === 'yes')
+
+function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+  localStorage.setItem('la-kb-sidebar-collapsed', sidebarCollapsed.value ? 'yes' : 'no')
+}
 const activeSection = ref<'documents' | 'hitTesting' | 'settings'>(
   (route.query.tab as any) === 'settings'
     ? 'settings'
@@ -388,35 +393,44 @@ onBeforeUnmount(() => {
   <div class="h-full flex bg-elevated overflow-hidden">
     <!-- 1:1 Dify 左侧知识库二级导航栏 -->
     <aside
-      class="shrink-0 h-full border-r border-line bg-subtle/45 flex flex-col transition-[width] duration-200"
+      class="shrink-0 h-full border-r border-line bg-subtle/45 flex flex-col transition-[width] duration-200 select-none overflow-hidden"
       :class="sidebarCollapsed ? 'w-[64px]' : 'w-[228px]'"
     >
-      <div class="p-3 border-b border-line flex items-center justify-between gap-2">
+      <div
+        class="border-b border-line flex items-center"
+        :class="sidebarCollapsed ? 'flex-col justify-center gap-1.5 py-2.5 px-2' : 'justify-between gap-2 p-3'"
+      >
         <button
           type="button"
-          class="flex items-center gap-2 min-w-0 text-left hover:text-primary"
+          class="flex items-center min-w-0 text-left text-muted hover:text-primary transition-colors"
+          :class="sidebarCollapsed ? 'justify-center' : 'gap-2'"
+          title="返回知识库列表"
+          aria-label="返回知识库列表"
           @click="router.push('/knowledge')"
         >
           <span class="w-7 h-7 rounded-[7px] bg-elevated border border-line flex items-center justify-center shrink-0">
             <LaIcon name="chevronLeft" :size="15" />
           </span>
-          <span v-if="!sidebarCollapsed" class="text-[12.5px] font-medium text-muted truncate">返回知识库</span>
+          <span v-if="!sidebarCollapsed" class="text-[12.5px] font-medium truncate">返回知识库</span>
         </button>
         <button
           type="button"
-          class="w-7 h-7 rounded-[7px] flex items-center justify-center text-muted hover:text-ink hover:bg-inset shrink-0"
-          @click="sidebarCollapsed = !sidebarCollapsed"
+          class="w-7 h-7 rounded-[7px] flex items-center justify-center text-muted hover:text-ink hover:bg-inset transition-colors shrink-0"
+          :title="sidebarCollapsed ? '展开菜单' : '收起菜单'"
+          :aria-label="sidebarCollapsed ? '展开菜单' : '收起菜单'"
+          @click="toggleSidebar"
         >
           <LaIcon name="sidebar" :size="15" />
         </button>
       </div>
 
       <!-- 知识库摘要 -->
-      <div v-if="dataset" class="p-3 border-b border-line">
-        <div class="flex items-center gap-2.5">
+      <div v-if="dataset" class="border-b border-line" :class="sidebarCollapsed ? 'py-2.5 px-2' : 'p-3'">
+        <div class="flex items-center" :class="sidebarCollapsed ? 'justify-center' : 'gap-2.5'">
           <span
             class="w-9 h-9 rounded-[9px] shrink-0 flex items-center justify-center text-[18px] border border-black/5"
             :style="{ background: dataset.icon_bg || '#FFF4ED' }"
+            :title="sidebarCollapsed ? dataset.name : undefined"
           >
             {{ dataset.icon || '📙' }}
           </span>
@@ -442,12 +456,13 @@ onBeforeUnmount(() => {
           ]"
           :key="nav.key"
           type="button"
-          class="w-full flex items-center gap-2.5 px-2.5 h-9 rounded-[8px] text-[13px] font-medium transition-colors duration-150"
-          :class="
+          class="w-full flex items-center h-9 rounded-[8px] text-[13px] font-medium transition-colors duration-150"
+          :class="[
+            sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
             activeSection === nav.key
-              ? 'bg-primary/10 text-primary'
-              : 'text-ink-2 hover:bg-inset hover:text-ink'
-          "
+              ? 'bg-primary/10 text-primary font-semibold'
+              : 'text-ink-2 hover:bg-inset hover:text-ink',
+          ]"
           :title="sidebarCollapsed ? nav.label : undefined"
           @click="activeSection = nav.key as any"
         >

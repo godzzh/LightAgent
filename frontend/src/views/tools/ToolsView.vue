@@ -1,16 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, reactive, ref } from 'vue'
 import {
   NButton,
   NDrawer,
   NDrawerContent,
+  NDropdown,
   NInput,
   NSelect,
   NSpin,
   NSwitch,
-  NTabPane,
-  NTabs,
-  NTag,
   useDialog,
   useMessage,
 } from 'naive-ui'
@@ -27,7 +25,8 @@ const dialog = useDialog()
 const loading = ref(true)
 const builtin = ref<any[]>([])
 const custom = ref<Tool[]>([])
-const tab = ref('builtin')
+const tab = ref<'all' | 'builtin' | 'custom'>('all')
+const keyword = ref('')
 
 const showForm = ref(false)
 const saving = ref(false)
@@ -55,6 +54,84 @@ const testResult = ref<any>(null)
 const testing = ref(false)
 
 const customTotal = computed(() => custom.value.length)
+const totalCount = computed(() => builtin.value.length + custom.value.length)
+
+const filteredBuiltin = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  if (!kw) return builtin.value
+  return builtin.value.filter(
+    (t) =>
+      t.name?.toLowerCase().includes(kw) ||
+      t.tool_key?.toLowerCase().includes(kw) ||
+      (t.description || '').toLowerCase().includes(kw),
+  )
+})
+
+const filteredCustom = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  if (!kw) return custom.value
+  return custom.value.filter(
+    (t) =>
+      t.name?.toLowerCase().includes(kw) ||
+      t.tool_key?.toLowerCase().includes(kw) ||
+      (t.description || '').toLowerCase().includes(kw) ||
+      (t.config?.url || '').toLowerCase().includes(kw),
+  )
+})
+
+const hasVisibleItems = computed(() => {
+  if (tab.value === 'builtin') return filteredBuiltin.value.length > 0
+  if (tab.value === 'custom') return filteredCustom.value.length > 0
+  return filteredBuiltin.value.length > 0 || filteredCustom.value.length > 0
+})
+
+function builtinMeta(toolKey: string) {
+  const map: Record<string, { icon: string; cls: string }> = {
+    current_time: { icon: 'clock', cls: 'la-tool-icon--blue' },
+    date_calc: { icon: 'history', cls: 'la-tool-icon--indigo' },
+    math_calc: { icon: 'function', cls: 'la-tool-icon--violet' },
+    http_request: { icon: 'globe', cls: 'la-tool-icon--cyan' },
+    json_query: { icon: 'variable', cls: 'la-tool-icon--amber' },
+    text_process: { icon: 'fileText', cls: 'la-tool-icon--emerald' },
+  }
+  return map[toolKey] || { icon: 'tool', cls: 'la-tool-icon--blue' }
+}
+
+function httpMethodClass(method?: string) {
+  const m = (method || 'GET').toLowerCase()
+  if (m === 'post') return 'la-http-method--post'
+  if (m === 'put') return 'la-http-method--put'
+  if (m === 'delete') return 'la-http-method--delete'
+  return 'la-http-method--get'
+}
+
+async function toggleEnabled(t: Tool) {
+  const next = !t.enabled
+  await toolApi.update(t.id, { enabled: next })
+  t.enabled = next
+  message.success(next ? '已启用工具' : '已禁用工具')
+}
+
+function customCardOptions(t: Tool) {
+  return [
+    { label: '测试工具', key: 'test', icon: () => h(LaIcon, { name: 'play', size: 14 }) },
+    { label: '编辑配置', key: 'edit', icon: () => h(LaIcon, { name: 'edit', size: 14 }) },
+    {
+      label: t.enabled ? '禁用工具' : '启用工具',
+      key: 'toggle',
+      icon: () => h(LaIcon, { name: t.enabled ? 'stop' : 'check', size: 14 }),
+    },
+    { type: 'divider', key: 'd1' },
+    { label: '删除', key: 'delete', icon: () => h(LaIcon, { name: 'trash', size: 14 }) },
+  ]
+}
+
+function onCustomCardAction(key: string, t: Tool) {
+  if (key === 'test') openTest(t.tool_key, t.parameters, t.id)
+  else if (key === 'edit') openEdit(t)
+  else if (key === 'toggle') toggleEnabled(t)
+  else if (key === 'delete') removeTool(t)
+}
 
 async function load() {
   loading.value = true
@@ -211,75 +288,226 @@ onMounted(load)
       </template>
     </PageHeader>
 
+    <!-- 筛选栏 -->
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div class="inline-flex items-center p-1 rounded-[8px] bg-inset border border-line">
+        <button
+          v-for="item in [
+            { value: 'all', label: `全部 (${totalCount})` },
+            { value: 'builtin', label: `内置工具 (${builtin.length})` },
+            { value: 'custom', label: `自定义工具 (${customTotal})` },
+          ]"
+          :key="item.value"
+          type="button"
+          class="px-3 py-1 rounded-[6px] text-[12.5px] font-medium transition-[background-color,color] duration-150"
+          :class="
+            tab === item.value
+              ? 'bg-elevated text-ink shadow-xs'
+              : 'text-muted hover:text-ink'
+          "
+          @click="tab = item.value as 'all' | 'builtin' | 'custom'"
+        >
+          {{ item.label }}
+        </button>
+      </div>
+
+      <NInput
+        v-model:value="keyword"
+        placeholder="搜索工具名称、标识或描述"
+        clearable
+        class="la-search !w-[240px]"
+      >
+        <template #prefix><LaIcon name="search" :size="14" class="text-muted" /></template>
+      </NInput>
+    </div>
+
     <div v-if="loading" class="la-card p-12 flex justify-center"><NSpin /></div>
 
-    <div v-else class="la-card">
-      <NTabs v-model:value="tab" type="line" class="px-4 pt-1">
-        <NTabPane name="builtin" :tab="`内置工具 (${builtin.length})`">
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pb-4">
-            <div v-for="t in builtin" :key="t.tool_key" class="border border-line rounded-[8px] p-3">
-              <div class="flex items-start gap-2.5">
-                <span class="w-8 h-8 rounded-[6px] bg-[rgba(24,76,255,0.09)] text-primary flex items-center justify-center shrink-0">
-                  <LaIcon name="tool" :size="15" />
-                </span>
-                <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-2">
-                    <span class="text-[13px] font-medium text-ink">{{ t.name }}</span>
-                    <NTag :bordered="false">{{ t.tool_key }}</NTag>
-                  </div>
-                  <div class="text-[11.5px] text-muted mt-0.5">{{ t.description }}</div>
-                  <div class="flex flex-wrap gap-1 mt-1.5">
-                    <span
-                      v-for="p in t.parameters"
-                      :key="p.name"
-                      class="text-[10.5px] px-1.5 py-0.5 rounded bg-subtle border border-line text-muted font-mono"
-                    >
-                      {{ p.name }}{{ p.required ? '*' : '' }}
-                    </span>
-                  </div>
-                </div>
-                <NButton quaternary @click="openTest(t.tool_key, t.parameters)">测试</NButton>
-              </div>
-            </div>
-          </div>
-        </NTabPane>
+    <div v-else-if="tab === 'custom' && !custom.length && !keyword.trim()" class="la-card">
+      <EmptyState
+        icon="globe"
+        title="还没有自定义 HTTP 工具"
+        description="把任意公网 API 配置成工具，Agent 即可通过 Function Calling 调用（内置 SSRF 防护）"
+      >
+        <NButton type="primary" @click="openCreate">新建 HTTP 工具</NButton>
+      </EmptyState>
+    </div>
 
-        <NTabPane name="custom" :tab="`自定义工具 (${customTotal})`">
-          <EmptyState
-            v-if="!custom.length"
-            icon="globe"
-            title="还没有自定义 HTTP 工具"
-            description="把任意公网 API 配置成工具，Agent 即可通过 Function Calling 调用（内置 SSRF 防护）"
-          >
-            <NButton type="primary" @click="openCreate">新建工具</NButton>
-          </EmptyState>
-          <div v-else class="divide-y divide-[rgba(118,118,128,0.08)] pb-4">
-            <div v-for="t in custom" :key="t.id" class="flex flex-wrap items-center gap-3 py-2.5">
-              <span
-                class="w-8 h-8 rounded-[6px] flex items-center justify-center"
-                style="background: var(--la-warning-bg); color: var(--la-warning-text)"
-              >
-                <LaIcon name="globe" :size="15" />
+    <EmptyState
+      v-else-if="!hasVisibleItems"
+      class="la-card"
+      compact
+      icon="search"
+      title="没有匹配的工具"
+      description="尝试切换分类筛选或修改搜索关键词"
+    />
+
+    <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <!-- 内置工具卡片 -->
+      <template v-if="tab !== 'custom'">
+        <div
+          v-for="t in filteredBuiltin"
+          :key="`builtin-${t.tool_key}`"
+          tabindex="0"
+          role="button"
+          class="la-resource-card group"
+          @click="openTest(t.tool_key, t.parameters)"
+          @keydown.enter.self="openTest(t.tool_key, t.parameters)"
+          @keydown.space.self.prevent="openTest(t.tool_key, t.parameters)"
+        >
+          <div class="la-resource-card__body p-5 pb-4 flex-1 flex flex-col">
+            <div class="flex items-start gap-3.5">
+              <span class="la-resource-card__icon" :class="builtinMeta(t.tool_key).cls">
+                <LaIcon :name="builtinMeta(t.tool_key).icon" :size="20" />
               </span>
               <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2">
-                  <span class="text-[13px] text-ink">{{ t.name }}</span>
-                  <NTag :bordered="false">{{ t.tool_key }}</NTag>
-                  <NTag v-if="!t.enabled" :bordered="false" type="warning">已禁用</NTag>
+                <div
+                  class="text-[15px] font-semibold text-ink tracking-tight leading-[1.35] truncate group-hover:text-primary transition-colors duration-150"
+                  :title="t.name"
+                >
+                  {{ t.name }}
                 </div>
-                <div class="text-[11.5px] text-muted truncate max-w-lg">
-                  {{ t.config?.method }} {{ t.config?.url }}
+                <div class="flex items-center gap-1.5 mt-1 text-[12px] min-w-0">
+                  <span class="text-primary font-medium shrink-0">内置</span>
+                  <span class="text-muted/50">·</span>
+                  <span class="font-mono text-muted truncate" :title="t.tool_key">{{ t.tool_key }}</span>
                 </div>
               </div>
-              <NButton quaternary @click="openTest(t.tool_key, t.parameters, t.id)">测试</NButton>
-              <NButton quaternary @click="openEdit(t)">编辑</NButton>
-              <NButton quaternary @click="removeTool(t)">
-                <template #icon><LaIcon name="trash" :size="12" /></template>
-              </NButton>
+            </div>
+
+            <div class="mt-3.5 text-[13px] leading-[1.6] text-ink-2 line-clamp-2 min-h-[41px]">
+              {{ t.description }}
+            </div>
+
+            <div class="mt-3 flex flex-wrap items-center gap-1.5 min-h-[24px]">
+              <template v-if="(t.parameters || []).length">
+                <span v-for="p in t.parameters.slice(0, 4)" :key="p.name" class="la-tool-param">
+                  <span>{{ p.name }}</span>
+                  <span v-if="p.required" class="la-tool-param__req">*</span>
+                </span>
+                <span v-if="t.parameters.length > 4" class="text-[11px] text-muted">
+                  +{{ t.parameters.length - 4 }}
+                </span>
+              </template>
+              <span v-else class="text-[11.5px] text-muted">无需参数</span>
             </div>
           </div>
-        </NTabPane>
-      </NTabs>
+
+          <div class="la-resource-card__footer">
+            <span class="inline-flex items-center gap-1">
+              <LaIcon name="variable" :size="13" class="opacity-75" />
+              <span>{{ (t.parameters || []).length }} 参数</span>
+            </span>
+            <button
+              type="button"
+              class="la-resource-card__action ml-auto"
+              @click.stop="openTest(t.tool_key, t.parameters)"
+              @keydown.stop
+            >
+              <LaIcon name="play" :size="12.5" />
+              <span>测试</span>
+            </button>
+          </div>
+        </div>
+      </template>
+
+      <!-- 自定义 HTTP 工具卡片 -->
+      <template v-if="tab !== 'builtin'">
+        <div
+          v-for="t in filteredCustom"
+          :key="`custom-${t.id}`"
+          tabindex="0"
+          role="button"
+          class="la-resource-card group"
+          :class="{ 'la-resource-card--muted': !t.enabled }"
+          @click="openEdit(t)"
+          @keydown.enter.self="openEdit(t)"
+          @keydown.space.self.prevent="openEdit(t)"
+        >
+          <div class="la-resource-card__body p-5 pb-4 flex-1 flex flex-col">
+            <div class="flex items-start gap-3.5">
+              <span
+                class="la-resource-card__icon"
+                :class="t.enabled ? 'la-tool-icon--amber' : 'la-tool-icon--muted'"
+              >
+                <LaIcon name="globe" :size="20" />
+              </span>
+              <div class="min-w-0 flex-1">
+                <div
+                  class="text-[15px] font-semibold text-ink tracking-tight leading-[1.35] truncate group-hover:text-primary transition-colors duration-150"
+                  :title="t.name"
+                >
+                  {{ t.name }}
+                </div>
+                <div class="flex items-center gap-1.5 mt-1 text-[12px] min-w-0">
+                  <span class="text-ink-2 font-medium shrink-0">HTTP</span>
+                  <span class="text-muted/50">·</span>
+                  <span class="font-mono text-muted truncate" :title="t.tool_key">{{ t.tool_key }}</span>
+                  <span class="text-muted/50">·</span>
+                  <span
+                    class="inline-flex items-center gap-1.5 shrink-0"
+                    :style="{ color: t.enabled ? 'var(--la-success-text)' : 'var(--la-text-3)' }"
+                  >
+                    <span
+                      class="w-1.5 h-1.5 rounded-full"
+                      :style="{ background: t.enabled ? 'var(--la-success-text)' : 'var(--la-text-3)' }"
+                    />
+                    <span>{{ t.enabled ? '已启用' : '已禁用' }}</span>
+                  </span>
+                </div>
+              </div>
+              <div @click.stop @keydown.stop>
+                <NDropdown :options="customCardOptions(t)" trigger="click" @select="(k: string) => onCustomCardAction(k, t)">
+                  <button
+                    type="button"
+                    class="w-7 h-7 rounded-[7px] flex items-center justify-center text-muted opacity-75 group-hover:opacity-100 focus-within:opacity-100 hover:bg-inset hover:text-ink"
+                    aria-label="更多操作"
+                  >
+                    <LaIcon name="more" :size="15" />
+                  </button>
+                </NDropdown>
+              </div>
+            </div>
+
+            <div
+              class="mt-3.5 text-[13px] leading-[1.6] line-clamp-2 min-h-[41px]"
+              :class="t.description ? 'text-ink-2' : 'text-muted/75'"
+            >
+              {{ t.description || '自定义 HTTP API 工具，可供 Agent 通过 Function Calling 调用' }}
+            </div>
+
+            <div
+              class="mt-3 la-tool-endpoint"
+              :title="`${t.config?.method || 'GET'} ${t.config?.url || ''}`"
+            >
+              <span class="la-http-method" :class="httpMethodClass(t.config?.method)">
+                {{ (t.config?.method || 'GET').toUpperCase() }}
+              </span>
+              <span class="truncate">{{ t.config?.url || '未配置请求地址' }}</span>
+            </div>
+          </div>
+
+          <div class="la-resource-card__footer">
+            <span class="inline-flex items-center gap-1">
+              <LaIcon name="variable" :size="13" class="opacity-75" />
+              <span>{{ (t.parameters || []).length }} 参数</span>
+            </span>
+            <span class="inline-flex items-center gap-1">
+              <LaIcon name="clock" :size="13" class="opacity-75" />
+              <span>{{ t.config?.timeout || 20 }}s</span>
+            </span>
+            <button
+              type="button"
+              class="la-resource-card__action ml-auto"
+              @click.stop="openTest(t.tool_key, t.parameters, t.id)"
+              @keydown.stop
+            >
+              <LaIcon name="play" :size="12.5" />
+              <span>测试</span>
+            </button>
+          </div>
+        </div>
+      </template>
     </div>
 
     <!-- 工具表单 -->

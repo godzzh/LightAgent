@@ -1,27 +1,143 @@
-# LightAgent · 轻量级 AI Agent 开发平台
+# LightAgent
 
-一个**可真实运行**的轻量级 Dify 替代品：可视化配置 Agent、绑定知识库、挂载工具、编排工作流，并把应用发布成 API。
+轻量级、**可真实运行**的 AI Agent 与双模式工作流（Workflow / Chatflow）开发平台：可视化编排节点、构建 RAG 知识库、接入多供应商模型、挂载工具，并将应用发布为免登录独立 Web 应用或开放 API。
 
-- 后端：FastAPI + SQLAlchemy 2.x + PostgreSQL/pgvector（本地可用 SQLite 快速启动）
-- 前端：Vue 3 + TypeScript + Vite + Naive UI + Tailwind + Vue Flow + ECharts + Monaco
-- 模型：统一 Provider 抽象，主推 DeepSeek（OpenAI 兼容协议）
-- 执行：自研 Agent Runtime（Function Calling / ReAct）+ 自研 DAG 工作流引擎，全部后端真实执行
+- **开箱即用**：本地模式默认使用 SQLite + 进程内后台任务，无需安装 Docker 或 PostgreSQL 即可启动全部核心功能
+- **双模式编排**：支持 Workflow（单次结构化输入输出）与 Chatflow（多轮对话流 + 对话记忆）可视化画布编排与单节点调试
+- **发布即服务**：发布时冻结快照，一键生成免登录公开 Web 应用（`/app/workflow/:token`、`/app/chat/:token`）与独立 API Key 接口
+- **完整可观测**：内置工作流专属运行日志、监测大盘（成功率/活跃用户/Token 拆分/按日趋势）与全局调用日志中心
+
+## 目录
+
+- [技术栈总览](#技术栈总览)
+- [核心功能模块](#核心功能模块)
+- [快速开始（本地开发模式）](#快速开始本地开发模式)
+- [Docker Compose 部署（生产形态）](#docker-compose-部署生产形态)
+- [对外 API 调用示例](#对外-api-调用示例)
+- [项目目录结构](#项目目录结构)
+- [测试与验收](#测试与验收)
+- [已知限制与路线图](#已知限制与路线图)
+- [延伸文档](#延伸文档)
 
 ---
 
-## 一、5 分钟跑起来（本地开发模式）
+## 技术栈总览
 
-> 本地模式默认使用 SQLite，无需 Docker / PostgreSQL 即可完整体验除数据库差异外的全部功能。
+| 层级 | 技术选型 |
+| --- | --- |
+| 后端框架与数据 | Python 3.11+、FastAPI (`0.115.6`)、SQLAlchemy 2.x (`async`)、Alembic (`1.14.0`)、Pydantic v2 |
+| 数据库与缓存 | SQLite（本地开发默认）/ PostgreSQL 16 + pgvector（生产形态）、Redis 7 |
+| 安全与流式通信 | PyJWT、Fernet 对称加密（API Key 加密落库）、SHA-256（开放密钥哈希）、`sse-starlette` |
+| 前端框架与 UI | Vue 3 (`3.5`)、TypeScript (`5.7`)、Vite (`5.4`)、Naive UI、Tailwind CSS、Pinia、Vue Router |
+| 可视化与交互 | Vue Flow (`@vue-flow/core` / `background` / `controls` / `minimap`)、ECharts、Monaco Editor、`@remixicon/vue` |
+| 核心执行引擎 | 自研 DAG 工作流/对话流引擎（12 种可执行节点 + 便签节点）、Agent Runtime（Tool Calling / ReAct）、RAG 检索流水线 |
+| 部署与反代 | Docker Compose（6 服务）+ Nginx 边缘反向代理（`/api/` 关闭 SSE 缓冲，`proxy_read_timeout 600s`） |
 
-### 1. 后端
+---
+
+## 核心功能模块
+
+### 工作空间 Dashboard
+
+- 核心统计卡片：应用 / 工作流 / 对话流 / 已发布数 / 知识库 / 运行次数 / Token 消耗
+- 可视化图表：近 7 天调用趋势、模型使用分布
+- 快捷视图：最近工作流、最近运行记录与快速入口（含 Loading / Empty / Error 三态）
+
+### 工作流 & 对话流编排（Workflow / Chatflow）
+
+- **双模式支持**：
+  - `workflow`：面向自动化任务与批处理的单次结构化输入输出编排
+  - `chatflow`：面向多轮交互场景的对话流编排，支持 `{{sys.query}}` 与对话记忆窗口
+- **可视化画布**：基于 Vue Flow 的三栏编辑器，支持连线插入节点、便签节点（`WorkflowNoteNode`）、自动布局、撤销/重做、图结构与环路校验、单节点独立调试运行、Chatflow 右侧实时对话预览，以及历史版本保存与恢复
+- **变量体系**：支持 `{{node_id.field}}` 上游节点引用、`{{sys.query}}` 系统变量、环境变量（`environment_variables`）与会话变量（`conversation_variables`）
+- **12 种可执行节点**：
+
+| 分类 | 节点类型 | 名称 | 说明 |
+| --- | --- | --- | --- |
+| 核心 | `start` | 开始 | 定义工作流启动输入参数与系统变量 |
+| 核心 | `llm` | LLM | 调用大语言模型（支持对话记忆、提示词模板与参数调优） |
+| 核心 | `knowledge` | 知识检索 | 从绑定的知识库检索相关文本切片 |
+| 核心 | `answer` | 直接回复 | 输出对话流回复内容，支持 SSE 流式输出 |
+| 核心 | `end` | 结束 | 定义 Workflow 结束与结构化输出映射 |
+| 逻辑 | `question_classifier` | 问题分类器 | 基于大模型识别意图并路由至不同下游分支 |
+| 逻辑 | `condition` | 条件分支 | 按 IF / ELIF / ELSE 条件拆分执行路径 |
+| 转换 | `code` | 代码执行 | 基于 AST 白名单的安全沙箱表达式求值与数据转换 |
+| 转换 | `template` | 模板转换 | 使用变量模板拼装多路字段为目标文本 |
+| 转换 | `variable_aggregator` | 变量聚合器 | 将多路分支变量聚合为统一输出变量 |
+| 转换 | `variable` | 变量赋值 | 向会话变量或上下文变量写入计算结果 |
+| 工具 | `http` | HTTP 请求 | 向外部接口发起 HTTP 请求（内置 SSRF 防护） |
+
+### 发布、访问入口与独立 Web 应用
+
+- **版本快照隔离**：发布工作流时冻结 `published_graph` 与 `published_features` 快照，线上用户与开放 API 默认运行已发布快照，草稿编辑互不干扰
+- **访问入口管理**（`/workflows/:id/access-point`）：集中控制 Web 应用与开放 API 启停、编辑站点配置、重置 `site_token`、管理工作流独立 `WorkflowApiKey`（密钥仅创建时明文展示一次，数据库仅存哈希）
+- **免登录公开 Web 应用**：
+  - Workflow 模式：`/app/workflow/:token`（支持表单传参、单次与流式运行）
+  - Chatflow 模式：`/app/chat/:token`（支持 SSE 流式对话、多会话持久化、会话列表、重命名与删除）
+
+### 运行日志与监测大盘
+
+- **工作流专属日志**（`/workflows/:id/logs`）：支持按状态、来源、关键词、时间范围筛选运行记录，查看节点级输入输出与执行轨迹
+- **工作流监测大盘**（`/workflows/:id/overview`）：支持自定义日期范围聚合总运行数、成功率、活跃用户、Prompt/Completion Token 拆分、平均延迟、平均交互次数，以及按日趋势与来源分布图表
+- **全局运行日志中心**（`/logs`）：统一检索 Agent / Workflow / LLM 三类运行日志与耗时、Token 统计
+
+### 知识库（RAG）
+
+- **三步式创建向导**：数据源上传（文件或纯文本录入）→ 分段清洗、索引模式与检索配置（支持创建前 `/estimate-chunks` 实时切片预览）→ 异步索引进度跟踪
+- **多格式文档解析**：支持 PDF、DOCX、TXT、Markdown、HTML
+- **双索引模式**：
+  - **高质量模式**：基于 Embedding 模型向量化，支持向量检索、全文检索与混合检索
+  - **经济型模式**：纯关键词分词与中文 bigram 打分检索，**无需配置 Embedding 模型即可直接体验**
+- **文档与分段管理**：支持固定长度 / 段落 / 标题 / 自定义分隔符 4 种切片策略；异步流水线状态流转（`waiting → parsing → splitting → indexing → completed/failed`）；支持文档启停/归档/重索引、分段增删改（修改后自动重新向量化）、召回测试与最近查询记录回溯
+
+### 模型管理
+
+- **统一 Provider 抽象**（`BaseLLMProvider`）：内置 **9 类供应商预设**：
+  - DeepSeek（`deepseek-chat` / `deepseek-reasoner`）
+  - OpenAI（`gpt-4o` / `gpt-4o-mini` / `o3-mini` / Embedding / Whisper / TTS）
+  - 通义千问 DashScope（`qwen-plus` / `qwen-max` / `qwen-turbo` / `qwq-plus` / `text-embedding-v3`）
+  - 智谱 AI（`glm-4-plus` / `glm-4-flash` / `embedding-3`）
+  - Moonshot (Kimi)（`moonshot-v1-32k` / `moonshot-v1-128k`）
+  - 硅基流动 SiliconFlow（`DeepSeek-V3` / `DeepSeek-R1` / `BAAI/bge-m3` / `BAAI/bge-reranker-v2-m3`）
+  - Ollama（本地私有部署，无需 API Key）
+  - OpenRouter（多模型聚合网关）
+  - 自定义 OpenAI 兼容接口（vLLM / OneAPI / LiteLLM 等，支持多实例）
+- **密钥与配置管理**：API Key 采用 Fernet 加密存储并脱敏展示；支持连接测试、远程模型同步与批量导入；支持按 `llm` / `embedding` / `rerank` / `speech2text` / `tts` 五类配置系统默认模型
+
+### 工具管理 & Agent Runtime
+
+- **Tool Registry & 6 个内置工具**：
+  - `current_time`（当前时间）
+  - `date_calc`（日期计算）
+  - `math_calc`（数学计算）
+  - `http_request`（HTTP 请求，含 SSRF 内网防护）
+  - `json_query`（JSON 解析）
+  - `text_process`（文本处理）
+- **自定义 HTTP 工具**：可视化配置接口地址、请求方法与参数并自动转换为 Function Calling Schema，支持在线测试与 SSRF 防护
+- **Agent Runtime**：原生 Tool Calling 优先，ReAct 文本解析兜底；受控的最大步数、最大工具调用次数与超时控制
+
+### 界面与主题系统
+
+- **全局明暗主题**：支持浅色 / 深色 / 自动跟随系统三态切换（`stores/theme.ts` + 首屏防闪烁脚本）
+- **统一设计语言**：品牌主色 `#184CFF`，`4px / 6px / 8px` 分层圆角；全局统一封装图标组件 `LaIcon`（基于 `@remixicon/vue`）、可拖拽弹窗 `VModal` 与自适应图表 `VEcharts`；登录页 `/login` 采用深色 HUD 风格设计
+- 详细视觉规范与页面覆盖规则见 [design-system/README.md](design-system/README.md)、[design-system/lightagent/MASTER.md](design-system/lightagent/MASTER.md) 与 [design-system/lightagent/pages/login.md](design-system/lightagent/pages/login.md)
+
+---
+
+## 快速开始（本地开发模式）
+
+> 环境要求：**Python 3.11+**、**Node.js 18+**。本地默认使用 SQLite（`./data/lightagent.db`）和进程内后台任务，无需 Docker 或 PostgreSQL 即可启动。
+
+### 1. 启动后端
 
 ```bash
 cd backend
-cp .env.example .env          # Windows: copy .env.example .env
+cp .env.example .env          # Windows CMD: copy .env.example .env
 python -m venv .venv
-# Windows
+# Windows:
 .venv\Scripts\activate
-# macOS / Linux: source .venv/bin/activate
+# macOS / Linux:
+# source .venv/bin/activate
 
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
@@ -30,249 +146,224 @@ uvicorn app.main:app --reload --port 8000
 <details>
 <summary><b>Windows 常见问题：提示 “pip 不是内部或外部命令” / 下载超时</b></summary>
 
-1. **`pip` 命令找不到**：说明当前 Shell 没有激活虚拟环境，或系统 Python 未把 `Scripts` 加入 PATH。
-   两种可用写法（任选其一）：
+1. **找不到 `pip`**：说明当前 Shell 未激活虚拟环境，或 Python `Scripts` 目录不在 PATH 中。可直接通过虚拟环境解释器执行：
 
    ```bat
-   :: 写法一：先激活虚拟环境，pip 会随激活自动生效
-   .venv\Scripts\activate
-   pip install -r requirements.txt
-
-   :: 写法二：不激活，直接用解释器调用 pip（最稳）
    .venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
 
-2. **下载慢或 `No matching distribution found`**：多为网络/代理问题，换国内镜像即可：
+2. **下载缓慢或超时**：可切换国内镜像源：
 
    ```bat
    .venv\Scripts\python.exe -m pip install -r requirements.txt ^
      -i https://pypi.tuna.tsinghua.edu.cn/simple
    ```
 
-3. 启动后端同理，若 `uvicorn` 命令不可用，用 `.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000`。
+3. **找不到 `uvicorn`**：同理使用解释器模块启动：
+
+   ```bat
+   .venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+   ```
 
 </details>
 
-启动时会自动建表、注册 6 个内置工具，并在首次启动时创建管理员账号：
+后端首次启动会自动建表、迁移新增字段、注册内置工具，并创建默认管理员账号：
 
-| 账号 | 密码 |
+| 字段 | 默认值 |
 | --- | --- |
-| `admin` | `admin123` |
+| 用户名 | `admin` |
+| 密码 | `admin123` |
 
-- API 文档：http://127.0.0.1:8000/docs
+- Swagger API 文档：http://127.0.0.1:8000/docs
 - 健康检查：http://127.0.0.1:8000/health
 
-### 2. 前端
+### 2. 启动前端
 
 ```bash
 cd frontend
-cp .env.example .env          # 可选，默认 /api/v1
+cp .env.example .env          # 可选，默认 VITE_API_BASE=/api/v1（走 Vite 开发代理）
 npm install
 npm run dev
 ```
 
-打开 http://127.0.0.1:5173 ，用 `admin / admin123` 登录。
+打开 http://127.0.0.1:5173 ，使用 `admin / admin123` 登录。
 
-### 3. 接入 DeepSeek（关键一步）
+### 3. 首次体验路径
 
-1. 进入「模型管理」→ 添加供应商，类型选 `DeepSeek`，填入 `sk-...`，点「测试连接」。
-2. 点「添加模型」：显示名 `DeepSeek Chat`、模型名 `deepseek-chat`（推理模型用 `deepseek-reasoner`），设为默认。
-3. 进入「应用管理」→ 新建应用（模板选「数据助手」或「客服助手」）。
-4. 在 Agent 调试页选择模型 → 发送消息，即可看到**真实流式回答**；勾选工具后可直接触发 Function Calling。
-5. 知识库 RAG 需要额外配置一个 **Embedding 模型**（DeepSeek 不提供 embedding 接口），
-   可在「模型管理」用 OpenAI 兼容接口添加（如 `text-embedding-3-small` 或本地 bge-m3 网关）。
+1. **配置模型**：登录后台 → 进入「模型管理」，选择 `DeepSeek`（或硅基流动 / 通义千问 / Ollama 等任意预设），填入 API Key、点击测试连接并配置系统默认 LLM 模型。
+2. **编排与调试工作流**：进入「工作流」→ 新建 `Workflow` 或 `Chatflow`，在画布中编排节点或使用默认模板，点击运行查看实时流式输出与节点执行详情。
+3. **发布与对外访问**：在工作流内点击「发布」冻结版本快照，进入「访问入口」即可打开免登录 Web 应用链接，或生成 API Key 通过开放接口调用。
+4. **构建知识库（可选）**：进入「知识库」→ 通过三步向导上传文档并实时预览切片；未配置 Embedding 模型时可选「经济型」模式体验关键词检索，配置 Embedding 模型后可使用高质量向量/混合检索并接入工作流「知识检索」节点。
 
 ---
 
-## 二、Docker Compose 部署（生产形态）
+## Docker Compose 部署（生产形态）
 
 ```bash
 cp backend/.env.example backend/.env
-# 修改 backend/.env 里的 SECRET_KEY（务必改成随机字符串）
+# 请务必修改 backend/.env 中的 SECRET_KEY 为随机安全字符串
 docker compose up -d --build
-# 打开 http://localhost:8080
 ```
 
-包含 6 个服务：
+启动后访问 http://localhost:8080 （默认管理员账号 `admin / admin123`）。
 
-| 服务 | 说明 |
-| --- | --- |
-| postgres | `pgvector/pgvector:pg16`，已启用 vector 扩展 |
-| redis | 缓存与后续任务协调（当前 worker 采用 DB 轮询，可平滑替换 Celery） |
-| backend | FastAPI，启动前执行 `alembic upgrade head` |
-| worker | 文档解析/切片/向量化后台进程 |
-| frontend | 多阶段构建，Nginx 托管静态资源并代理 `/api` |
-| nginx | 统一入口（8080），SSE 已关闭缓冲 |
+### 服务架构（6 个容器）
 
-数据库迁移：
+| 服务 | 镜像 / 构建 | 说明 |
+| --- | --- | --- |
+| `postgres` | `pgvector/pgvector:pg16` | PostgreSQL 16 数据库（已启用 pgvector 扩展） |
+| `redis` | `redis:7-alpine` | AOF 持久化缓存，预留分布式任务协调能力 |
+| `backend` | `./backend` | FastAPI 服务，启动前自动执行 `alembic upgrade head` |
+| `worker` | `./backend` | 独立后台任务进程（`python -m app.tasks.worker`），负责文档解析/切片/向量化 |
+| `frontend` | `./frontend` | 多阶段构建静态产物（`VITE_API_BASE=/api/v1`） |
+| `nginx` | `nginx:1.27-alpine` | 边缘反代统一入口（8080 端口），`/api/` 已关闭缓冲以支持 SSE |
+
+### 数据库迁移命令
 
 ```bash
-# 容器内已自动执行；手动执行方式
+# 容器启动时已自动执行；手动执行迁移：
 docker compose exec backend alembic upgrade head
-# 生成新迁移
-docker compose exec backend alembic revision --autogenerate -m "add xxx"
+
+# 生成新的迁移脚本：
+docker compose exec backend alembic revision --autogenerate -m "describe_change"
 ```
 
----
+### 核心环境变量
 
-## 三、功能清单（均已实现真实后端）
-
-### 工作空间 Dashboard
-统计卡片（应用/已发布/知识库/工作流/运行次数/Token）、最近应用、最近运行、7 天调用趋势、模型使用分布、快速入口；含 Loading / Empty / Error 三态。
-
-### 应用管理
-三种类型（Chat Agent / Chatbot / Workflow）、4 套模板、CRUD、复制、发布/取消发布、版本快照、运行日志入口。
-
-### Agent（核心）
-- 配置：系统提示词、User Prompt 模板、欢迎语、开场问题、模型绑定、Temperature / Top P / Max Tokens、最大步数、最大工具调用数、上下文记忆、工具、知识库、变量
-- Prompt 变量自动识别 `{{var}}`，支持 `{{query}}` / `{{knowledge_context}}`
-- 调试页三栏布局：左配置 / 中对话（Markdown、代码高亮、流式、停止、重新生成、复制）/ 右运行详情（模型、Token、耗时、工具入参出参、知识召回、错误）
-- 执行引擎：原生 Tool Calling 优先，ReAct 文本解析兜底；受控的最大步数 / 调用次数 / 单工具超时 / 整体超时
-
-### 模型管理
-统一 Provider 抽象（`BaseLLMProvider`）、DeepSeek / OpenAI / OpenAI 兼容、预留通义/智谱/Moonshot/Ollama；API Key Fernet 加密存储且只返回脱敏串；连接测试；LLM / Embedding 双类型；默认模型。
-
-### 知识库（RAG）
-数据集 CRUD、PDF / DOCX / TXT / Markdown / HTML 解析、4 种切片策略（固定长度 / 段落 / 标题 / 自定义分隔符）、切片预览、上传后异步流水线（waiting→parsing→splitting→indexing→completed/failed，带进度与失败原因）、重新索引、切片查看与修改（改后重新向量化）、检索测试（Top K / 阈值 / 相似度分数 / 来源）。
-
-### 工具管理
-Tool Registry（register / unregister / get / list / execute）、6 个内置工具（时间、日期计算、数学计算、HTTP 请求、JSON 解析、文本处理）、可视化自定义 HTTP 工具（自动转 Function Calling Schema）、在线测试、SSRF 防护。
-
-### 工作流（核心）
-Vue Flow 三栏编辑器：节点面板 / 画布 / 配置面板；9 种节点（Start、LLM、Knowledge、HTTP、Code、Condition、Variable、Answer、End）；变量系统 `{{node_id.field}}`；保存 / 撤销 / 重做 / 自动布局 / 校验 / 运行；后端 DAG 引擎（校验→拓扑排序→按依赖执行→条件分支→事件推送）；节点状态实时着色（运行中/成功/失败/跳过）；运行记录与节点轨迹。
-
-### 应用发布
-发布快照 + 版本号、API Key（仅创建时明文展示一次，库中只存 SHA256）、独立对外接口（`/api/v1/open/...`）、流式与非流式、会话 ID、调用示例、Call Log。
-
-### 运行日志
-Agent / Workflow / LLM 三类日志统一查询，支持关键词、状态、时间范围、应用过滤；详情含执行轨迹与节点输入输出；Token 与平均耗时统计。
+| 变量 | 所在文件 | 说明 | 默认值 / 示例 |
+| --- | --- | --- | --- |
+| `SECRET_KEY` | `backend/.env` | JWT 签名与 Fernet 密钥派生基础（生产务必修改） | `change-me-to-a-random-32-byte-string-please` |
+| `DATABASE_URL` | `backend/.env` | 异步数据库连接串 | `sqlite+aiosqlite:///./data/lightagent.db`（Docker 下自动注入 PostgreSQL） |
+| `REDIS_URL` | `backend/.env` | Redis 连接串（留空则使用进程内调度） | 空（Docker 下为 `redis://redis:6379/0`） |
+| `CORS_ORIGINS` | `backend/.env` | 允许跨域的来源列表（逗号分隔） | `http://localhost:5173,http://127.0.0.1:5173` |
+| `STORAGE_DIR` | `backend/.env` | 上传文档本地存储目录 | `./storage` |
+| `MAX_UPLOAD_MB` | `backend/.env` | 单文件上传大小限制（MB） | `50` |
+| `LLM_TIMEOUT_SECONDS` | `backend/.env` | 模型请求超时时间（秒） | `120` |
+| `SSRF_ALLOW_PRIVATE` | `backend/.env` | 是否允许 HTTP 节点/工具访问私网地址 | `false` |
+| `VITE_API_BASE` | `frontend/.env` | 前端请求的 API 基础路径 | `/api/v1` |
 
 ---
 
-## 三之二、界面设计系统
+## 对外 API 调用示例
 
-前端视觉采用统一品牌设计语言，设计 token 集中在两处，改主题不必逐页改代码：
+鉴权支持 `Authorization: Bearer <API_KEY>` 或 `X-API-Key: <API_KEY>`。
 
-| 文件 | 作用 |
-| --- | --- |
-| `frontend/tailwind.config.js` | 颜色、圆角、阴影、弹簧曲线等 Tailwind token |
-| `frontend/src/styles/index.css` | CSS 变量 + 组件类 + Naive UI 全局覆盖 |
-| `frontend/src/App.vue` | Naive UI `themeOverrides`（按钮/输入/表格/弹窗/标签） |
-
-**核心规范**
-
-- **配色**：品牌蓝 `#184CFF` 主色（hover `#4770FF`、按下 `#1038D6`），`#F5F7FA` 内容区背景、`#FFFFFF` 卡片、`#E5EAF3` 分割线、`#1F2329` 主文字 / `#4E5969` 次级文字；语义色用系统绿 `#34C759`、橙 `#FF9500`、红 `#FF3B30`。
-- **字体**：`-apple-system / SF Pro / PingFang SC` 系统栈，标题收紧字距（`-0.022em`）。
-- **形状（圆角分层）**：**naive-ui 组件统一 4px**（`App.vue` 的 `themeOverrides` 与 `index.css` 的 `.n-*` 覆盖均指向 `--la-r-control: 4px`）；自定义卡片/面板/弹窗/代码块/分组容器用 `--la-r-panel: 8px`，小图标块/标签/列表项/菜单项用 `--la-r-block: 6px`；开关、胶囊、状态点、头像保持全圆角（`999px` / `50%`），Tabs 指示条等装饰条保持 2px。卡片阴影 `0 4px 20px rgba(15,23,42,.06)` 且顶部带 108px 主色渐变条。
-  注意 `VModal` 面板根节点会被 `NModal` 附加 `.n-modal` 类，因此其 8px 规则用 `!important` + scoped 选择器保证不被 naive-ui 的 4px 覆盖压掉；弹框**内部**的 naive-ui 按钮仍为 4px。
-- **开关**：所有 `NSwitch` 统一加 `:round="false"`（方形轨道），`App.vue` 的 `Switch.railColorActive` 使用品牌主色 `#184CFF`（此前硬编码绿色 `#34C759` 已移除；naive-ui 默认即取 `primaryColor`），轨道/按钮圆角随主题 4px。
-- **布局**：参考「统一网络治理平台」Admin 后台：`frontend/src/layouts/MainLayout.vue` 实现 240px 可折叠侧栏（收起 64px、状态存 `localStorage`）、浅蓝渐变侧栏、分组菜单与激活指示条、72px 面包屑顶栏与用户菜单、`24px` 网格纹内容区；移动端侧栏变抽屉。
-- **材质**：顶栏/浮层使用轻量毛玻璃（`backdrop-filter: blur(20px)` + 92% 白），已提供 `prefers-reduced-transparency` 退化方案。
-- **动效**：统一 200ms `ease` 过渡、页面切换 160ms 淡入位移，且不改变布局盒尺寸；完整支持 `prefers-reduced-motion`。
-- **登录页**：`/login` 由 `ui-ux-pro-max` 的 `HUD / Sci-Fi FUI` 风格重设计（深色 `#060B18` 全屏、48px 网格 + 双径向光晕 + 单条扫描光带、顶部系统状态条、左品牌 Hero + 右认证面板分栏、四角 HUD 括号、等宽技术刻度、发光主按钮）。深色仅作用于登录页（`position: fixed` 全屏），不影响后台浅色主题；强调色仍为 `#184CFF`，圆角分层不变。动效仅 2 处且 `prefers-reduced-motion` 下禁用；表单含真实 `<label for>`、无 emoji、可见焦点。设计依据与页面级规则见 [design-system/lightagent/pages/login.md](design-system/lightagent/pages/login.md)。
-- **图标**：统一使用 [`@remixicon/vue`](https://www.npmjs.com/package/@remixicon/vue) 的 Vue 组件（Remix Icon，24×24 网格、线性风格）。所有页面通过 `frontend/src/components/common/LaIcon.vue` 适配层调用，对外保持 `name` / `size` / `color` / `strokeWidth` API：
-  ```vue
-  <LaIcon name="dashboard" :size="17" />
-  ```
-  `name` 支持语义别名（如 `dashboard`、`flow`、`trash`）、旧版 camelCase / kebab-case 名，或直接传 Remix 组件名（如 `RiRocketLine`）；未收录的名称兜底为 `RiQuestionLine`。适配层**显式静态导入**所用图标，不会把 3200+ 图标全量打进产物。`strokeWidth` 保留仅为兼容旧签名（Remix 笔画宽度固定），同层级统一使用 Line 线性风格。新增图标时：优先复用已有别名；确需新图标，在 `LaIcon.vue` 的 import 与 `ICONS` 中登记对应 `RiXxxLine`。
-
-- **弹框**：所有 `NModal` 弹窗统一使用 `frontend/src/components/common/VModal/index.vue`（移植自参考项目 `VModal`）。自带可拖拽标题栏（`v-drag`）、主/副标题、`v-loading` 遮罩、`NScrollbar` 滚动体与 `#footer` 插槽；`role="dialog"` + `aria-modal`。用法：
-  ```vue
-  <VModal v-model:show="showCreate" title="创建知识库" :width="560">
-    <!-- 表单 -->
-    <template #footer><NButton type="primary">保存</NButton></template>
-  </VModal>
-  ```
-  配套指令在 `src/directives/`（`drag` / `loading`），于 `src/main.ts` 全局注册。`NDrawer` 抽屉与 `useDialog` 命令式确认框保持原样。
-- **图表**：统一使用 `frontend/src/components/common/VEcharts/index.vue`（移植自参考项目 `VEcharts`）：按需引入 `echarts/core`（Bar/Line/Pie/Scatter + 常用组件 + CanvasRenderer）、`@vueuse/core` 的 `useElementSize` 自适应、容器量出尺寸后才喂首份配置（避免入场动画在 0×0 画布播完）、仅在尺寸真变化时 resize、支持 `autoPlay` / 图表事件 / `height` / `label`。用法：
-  ```vue
-  <VEcharts :options="trendOption" height="228px" label="近 7 天应用调用趋势折线图" />
-  ```
-  旧 `EChart.vue` 已不再被页面引用。
-
-**复用类**：`.la-card`（分组卡片）、`.la-page`（页面容器）、`.la-title`（大标题）、`.la-section-label`（分组标签）、`.la-pill`（状态胶囊）、`.la-icon-tile`（App 图标）、`.la-tile`（悬浮入口）、`.la-glass`（毛玻璃）、`.la-search`（搜索框）、`.la-typing`（打字指示器）、`.la-icon-btn-danger`（危险图标按钮，常驻可见、键盘可达）。
-
----
-
-## 四、目录结构
-
-```
-LightAgent/
-├── backend/
-│   ├── app/
-│   │   ├── api/v1/          # auth / applications / agent / models / knowledge / tools / workflows / logs / dashboard / public
-│   │   ├── core/            # 配置、数据库、安全、加密、异常、日志、统一响应、初始化数据
-│   │   ├── models/          # SQLAlchemy 模型（18 张表）
-│   │   ├── schemas/         # Pydantic v2 校验模型
-│   │   ├── services/        # agent / workflow / knowledge / tools / workspace
-│   │   ├── engines/         # agent_runtime、workflow_engine、nodes、variable_resolver、safe_eval
-│   │   ├── providers/       # base、deepseek、openai_compatible、registry
-│   │   ├── tool_registry/   # registry、builtin、custom
-│   │   ├── tasks/           # worker（文档处理）
-│   │   └── main.py
-│   ├── migrations/          # Alembic（初始迁移已生成）
-│   └── tests/               # 38 个单元/集成测试
-├── frontend/
-│   └── src/
-│       ├── api/             # axios 封装 + SSE 流读取
-│       ├── components/      # common / agent / workflow
-│       ├── views/           # dashboard / applications / agent / knowledge / tools / models / workflow / logs / settings / auth
-│       ├── layouts / router / stores / types / utils / styles
-├── nginx/nginx.conf
-├── docker-compose.yml
-└── docs/                    # 架构、数据库、API、路线图
-```
-
----
-
-## 五、验证方式
+### 1. 调用已发布工作流（Workflow / Chatflow）
 
 ```bash
-cd backend
-.venv/Scripts/python.exe -m pytest -q      # Windows
-# 或 pytest -q
+curl -X POST http://localhost:8000/api/v1/open/workflows/<WORKFLOW_ID>/run \
+  -H "Authorization: Bearer <WORKFLOW_API_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{"inputs": {"query": "你好，介绍一下这个工作流"}, "stream": false}'
 ```
 
-当前结果：**38 passed**，覆盖工具安全、SSRF 防护、受限表达式、Agent Runtime（流式/工具调用/步数上限/ReAct）、工作流 DAG（校验/环检测/条件分支/变量/Code 节点）、知识库解析切片、API 集成。
-
-手工验收路径：
-
-1. 登录 → Dashboard 数据为 0（空状态）
-2. 模型管理添加 DeepSeek → 测试连接成功
-3. 新建 Agent → 调试页发问 → 流式回答 + Token/耗时
-4. 勾选「数学计算」工具 → 问「(12+8)*3/4 等于多少」→ 观察 tool_call / tool_result
-5. 新建知识库 → 上传 PDF → 配置 Embedding 模型后索引完成 → 检索测试命中 → Agent 绑定后回答带来源
-6. 新建工作流 Start → LLM → Condition → Answer → 运行 → 节点逐个变色 + 运行记录
-7. 应用发布 → 拿 API Key → 用 curl 调 `/api/v1/open/{app_id}/chat-messages` 成功返回
-
-curl 示例：
+### 2. 调用已发布应用对话接口
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/open/<APP_ID>/chat-messages \
-  -H "Authorization: Bearer <API_KEY>" \
+  -H "Authorization: Bearer <APP_API_KEY>" \
   -H "Content-Type: application/json" \
   -d '{"query": "你好，介绍一下你能做什么", "session_id": "user-001", "stream": false}'
 ```
 
----
-
-## 六、已知限制（诚实说明）
-
-1. **Embedding 依赖外部模型**：DeepSeek 无 embedding 接口，未配置 embedding 模型时文档会以 `failed` 状态结束并给出明确原因，检索测试自动降级为关键词匹配。
-2. **向量检索当前在应用层计算余弦相似度**（SQLite / PostgreSQL 行为一致）。`docker-compose` 已启用 pgvector 并创建扩展，数据量上万后建议把 `services/knowledge/index.py` 的排序下推到 pgvector `<=>` + HNSW 索引，接口无需改动。
-3. **本地模式使用 SQLite + 进程内后台任务**；Redis / Celery 仅在 Docker 形态下提供（worker 目前是 DB 轮询，可无缝换 Celery）。
-4. **Code 节点是受限表达式求值**（AST 白名单，不用 eval/exec），不支持任意 Python；如需完整代码沙箱建议独立容器执行。
-5. 未实现多租户 RBAC 细粒度权限（当前一个用户一个默认工作空间）、未实现 MCP 工具与 Rerank。
-6. 前端未做移动端适配（以桌面管理后台为主）。
+> 使用 Docker Compose 部署时，请将地址端口从 `8000` 替换为 `8080`。
 
 ---
 
-## 七、下一步
+## 项目目录结构
 
-- pgvector 原生检索 + 混合检索（向量 + 关键词 RRF）
-- 应用对话的公开分享页（免登录 Web 端）
-- Celery + Redis 任务化文档处理，支持并发限流
-- MCP 工具接入、Rerank 模型、工作流循环/子流程节点
-- 多工作空间与成员权限
+```text
+LightAgent/
+├── backend/
+│   ├── app/
+│   │   ├── api/v1/          # 11 个路由模块：auth / dashboard / applications / agent / models / knowledge / tools / workflows / logs / public / webapp
+│   │   ├── core/            # 配置、数据库与自动列迁移、安全与加密、异常、日志、统一响应、种子数据
+│   │   ├── models/          # SQLAlchemy 数据模型（25 张业务表）
+│   │   ├── schemas/         # Pydantic v2 请求与响应校验模型
+│   │   ├── services/        # agent / workflow / knowledge / tools / workspace 等业务逻辑层
+│   │   ├── engines/         # workflow_engine、12 种 nodes、agent_runtime、variable_resolver、safe_eval
+│   │   ├── providers/       # base、deepseek、openai_compatible、registry（9 类供应商预设）
+│   │   ├── tool_registry/   # 工具注册中心、6 个内置工具、自定义 HTTP 工具
+│   │   ├── tasks/           # worker（异步文档解析/切片/向量化）
+│   │   └── main.py          # FastAPI 应用入口
+│   ├── migrations/          # Alembic 数据库迁移脚本
+│   ├── tests/               # 自动化测试套件（50 个单元与集成测试）
+│   ├── .env.example
+│   └── requirements.txt
+├── frontend/
+│   ├── src/
+│   │   ├── api/             # Axios 封装、SSE 流式读取与业务接口
+│   │   ├── components/      # common（LaIcon / VModal / VEcharts 等）/ agent / models / workflow
+│   │   ├── directives/      # 全局自定义指令（v-drag / v-loading）
+│   │   ├── layouts/         # 主后台布局（MainLayout.vue）
+│   │   ├── router/          # 路由守卫与后台/独立 Web 应用路由
+│   │   ├── stores/          # Pinia 状态管理（user / theme）
+│   │   ├── styles/          # Tailwind 与全局主题 CSS 变量覆盖
+│   │   ├── types/           # TypeScript 类型定义
+│   │   ├── utils/           # Markdown 渲染、拖拽、格式化工具
+│   │   └── views/           # dashboard / workflow / knowledge / tools / models / logs / settings / webapp / auth 等页面
+│   ├── .env.example
+│   └── package.json
+├── design-system/           # UI 设计系统规范（MASTER.md 与页面覆盖规则）
+├── docs/                    # 架构、数据库、API 与演进路线文档
+├── nginx/nginx.conf         # 边缘反向代理配置
+└── docker-compose.yml       # 生产级多容器编排配置
+```
 
-更详细的设计见 `docs/`：`architecture.md`、`database.md`、`api.md`、`roadmap.md`。
+---
+
+## 测试与验收
+
+### 自动化测试与构建检查
+
+```bash
+# 1. 后端测试（Windows）
+cd backend
+.venv\Scripts\python.exe -m pytest -q
+# macOS / Linux: pytest -q
+# 当前覆盖：50 passed（SSRF 防护、受限表达式、Agent Runtime、DAG 工作流引擎、知识库解析切片与索引、API 集成）
+
+# 2. 前端类型检查与生产构建
+cd frontend
+npm run build
+```
+
+### 手工验收路径
+
+1. **登录与主题**：访问 `/login` 使用 `admin / admin123` 登录，进入「系统设置」或侧边栏切换浅色 / 深色 / 自动主题。
+2. **模型配置**：在「模型管理」添加供应商与模型，点击「测试连接」通过并设置系统默认模型。
+3. **双模式编排与调试**：在「工作流」创建 Workflow 与 Chatflow，测试单节点调试、流式对话预览、变量传递与条件分支。
+4. **发布与独立 Web 应用**：点击「发布」→ 进入「访问入口」打开 `/app/workflow/:token` 或 `/app/chat/:token`，验证免登录访问与 Chatflow 多轮会话持久化。
+5. **知识库与检索**：通过三步向导上传文档并实时预览切片，完成后执行召回测试并查看查询记录。
+6. **日志与监测大盘**：在工作流「日志」「监测」页以及全局「运行日志」中心核对运行轨迹、Token 拆分与统计图表。
+7. **开放 API 调用**：在「访问入口」启用 API 并生成 Key，使用 `curl` 验证 `/api/v1/open/workflows/<WORKFLOW_ID>/run` 返回正常。
+
+---
+
+## 已知限制与路线图
+
+### 已知限制
+
+1. **高质量向量索引依赖外部 Embedding 模型**：DeepSeek 暂不提供 Embedding 接口；未配置 Embedding 模型时可先使用「经济型」知识库体验关键词检索，或搭配硅基流动 / 通义千问 / 智谱 AI / Ollama / OpenAI 兼容 Embedding 模型使用高质量模式。
+2. **向量相似度当前在应用层计算**：`backend/app/services/knowledge/index.py` 当前在应用层计算余弦相似度以保持 SQLite 与 PostgreSQL 行为一致；大规模向量数据时建议下推至 pgvector `<=>` 运算符与 HNSW 索引。
+3. **异步任务调度形态**：本地开发使用进程内后台任务；Docker 形态由独立 `worker` 通过数据库轮询消费文档入库任务（已预留 Redis，可平滑接入 Celery）。
+4. **`code` 节点沙箱限制**：当前采用 AST 白名单受限表达式求值（禁用 `eval` / `exec`），不支持执行任意 Python 脚本；如需完整代码执行环境建议接入独立沙箱容器。
+5. **未完整闭环能力**：多工作空间细粒度 RBAC 权限控制、MCP 工具协议接入，以及 Rerank 重排模型在检索链路中的实际推理调用（当前系统默认模型已预留 `rerank` 类型）尚待补齐。
+
+### 下一步路线图
+
+- pgvector 原生 `<=>` + HNSW 向量检索下推与 RRF 混合重排
+- 接入 Rerank 模型重排与 MCP（Model Context Protocol）工具生态
+- Celery + Redis 分布式异步文档流水线与并发限流
+- 工作流循环 / 迭代与子流程（Sub-workflow）节点
+- 多工作空间成员协作与细粒度 RBAC 权限
+
+---
+
+## 延伸文档
+
+- 系统架构设计：[docs/architecture.md](docs/architecture.md)
+- 数据库与 ER 说明：[docs/database.md](docs/database.md)
+- API 规范说明：[docs/api.md](docs/api.md)
+- 阶段计划与演进：[docs/roadmap.md](docs/roadmap.md)
+- 前端设计系统：[design-system/README.md](design-system/README.md)
