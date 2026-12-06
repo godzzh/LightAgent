@@ -14,8 +14,7 @@ withDefaults(
     :class="compact ? 'py-10' : 'py-20'"
   >
     <div
-      class="w-[52px] h-[52px] rounded-full flex items-center justify-center mb-3.5"
-      style="background: rgba(118, 118, 128, 0.08); color: rgba(60, 60, 67, 0.38)"
+      class="w-[52px] h-[52px] rounded-full flex items-center justify-center mb-3.5 bg-inset text-muted"
     >
       <LaIcon :name="icon" :size="23" :stroke-width="1.6" aria-hidden="true" />
     </div>

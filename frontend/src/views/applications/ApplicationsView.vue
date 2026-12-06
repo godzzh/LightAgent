@@ -226,7 +226,7 @@ const columns = computed<DataTableColumns<Application>>(() => [
         'span',
         {
           class: 'la-pill',
-          style: 'color:#8E8E93;background:rgba(142,142,147,0.12)',
+          style: 'color:var(--la-neutral-text);background:var(--la-neutral-bg)',
         },
         typeLabel[row.app_type] || row.app_type,
       ),
@@ -237,7 +237,7 @@ const columns = computed<DataTableColumns<Application>>(() => [
     width: 150,
     render: (row) => {
       const m = models.value.find((x) => x.id === (row.model_config_id || row.config?.model_config_id))
-      return h('span', { class: 'text-[12.5px] text-[rgba(60,60,67,0.7)]' }, m ? m.display_name : '—')
+      return h('span', { class: 'text-[12.5px] text-ink-2' }, m ? m.display_name : '—')
     },
   },
   {
@@ -250,7 +250,7 @@ const columns = computed<DataTableColumns<Application>>(() => [
     title: '运行次数',
     key: 'run_count',
     width: 90,
-    render: (row) => h('span', { class: 'text-[12.5px] text-[rgba(60,60,67,0.7)]' }, String(row.run_count || 0)),
+    render: (row) => h('span', { class: 'text-[12.5px] text-ink-2 tabular-nums' }, String(row.run_count || 0)),
   },
   {
     title: '更新时间',
@@ -299,7 +299,7 @@ onMounted(async () => {
           @keyup.enter="((page = 1), load())"
           @clear="((page = 1), load())"
         >
-          <template #prefix><LaIcon name="search" :size="14" class="text-[rgba(60,60,67,0.38)]" /></template>
+          <template #prefix><LaIcon name="search" :size="14" class="text-muted" /></template>
         </NInput>
         <NSelect
           :options="typeOptions"
@@ -368,7 +368,7 @@ onMounted(async () => {
             placeholder="选择模型（可稍后配置）"
             clearable
           />
-          <div v-if="!llmOptions.length" class="text-[11.5px] text-[#C86A00] mt-1">
+          <div v-if="!llmOptions.length" class="text-[11.5px] mt-1" style="color: var(--la-warning-text)">
             尚未配置 LLM 模型，请先到「模型管理」添加 DeepSeek 等模型
           </div>
         </div>

@@ -1,53 +1,56 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: 'class',
   content: ['./index.html', './src/**/*.{vue,js,ts,jsx,tsx}'],
   theme: {
     extend: {
       colors: {
-        // 品牌语义色（主色 #184cff）
-        primary: '#184CFF',
-        'primary-press': '#133DD1',
-        surface: '#F2F2F7', // systemGroupedBackground
-        elevated: '#FFFFFF', // secondarySystemGroupedBackground
-        ink: '#1C1C1E', // label
-        muted: '#8E8E93', // secondaryLabel
-        line: 'rgba(60,60,67,0.13)', // separator
-        success: '#34C759',
-        warning: '#FF9500',
-        danger: '#FF3B30',
-        teal: '#30B0C7',
-        indigo: '#5856D6',
-        purple: '#AF52DE',
+        primary: 'rgb(var(--la-primary-rgb) / <alpha-value>)',
+        'primary-press': 'var(--la-primary-pressed)',
+        canvas: 'var(--la-canvas)',
+        surface: 'var(--la-bg)',
+        elevated: 'var(--la-bg-elevated)',
+        subtle: 'var(--la-bg-subtle)',
+        inset: 'var(--la-bg-inset)',
+        ink: 'var(--la-text)',
+        'ink-2': 'var(--la-text-2)',
+        muted: 'var(--la-text-3)',
+        line: 'var(--la-border)',
+        'line-subtle': 'var(--la-border-subtle)',
+        success: '#16A34A',
+        warning: '#D97706',
+        danger: '#DC2626',
+        teal: '#0891B2',
+        indigo: '#4F46E5',
+        purple: '#9333EA',
       },
       fontFamily: {
         sans: [
+          'Inter',
           '-apple-system',
           'BlinkMacSystemFont',
           'SF Pro Text',
-          'SF Pro Display',
-          'Inter',
           'PingFang SC',
-          'Helvetica Neue',
+          'Hiragino Sans GB',
           'Microsoft YaHei',
           'sans-serif',
         ],
-        mono: ['SF Mono', 'JetBrains Mono', 'Menlo', 'Consolas', 'monospace'],
+        mono: ['SarasaMonoSC', 'SF Mono', 'JetBrains Mono', 'Menlo', 'Consolas', 'monospace'],
       },
       borderRadius: {
-        // 统一组件圆角：4px
-        card: '4px',
-        group: '4px',
-        control: '4px',
+        panel: '10px',
+        card: '10px',
+        group: '10px',
+        block: '6px',
+        control: '6px',
       },
       boxShadow: {
-        // 极轻阴影：iOS 靠层次与留白，而非重投影
-        card: '0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -12px rgba(0,0,0,0.10)',
-        float: '0 4px 12px rgba(0,0,0,0.08), 0 16px 40px -16px rgba(0,0,0,0.16)',
+        card: 'var(--la-shadow-card)',
+        float: 'var(--la-shadow-float)',
         press: 'inset 0 1px 2px rgba(0,0,0,0.06)',
       },
       transitionTimingFunction: {
-        // iOS 弹簧近似曲线
-        ios: 'cubic-bezier(0.32, 0.72, 0, 1)',
+        ios: 'cubic-bezier(0.22, 1, 0.36, 1)',
       },
       spacing: {
         4.5: '1.125rem',

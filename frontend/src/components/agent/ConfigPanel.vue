@@ -77,9 +77,9 @@ const promptPreview = computed(() => {
 
 <template>
   <div class="h-full flex flex-col min-h-0">
-    <!-- 顶部：iOS 分段控件 -->
+    <!-- 顶部：分段控件 -->
     <div class="flex items-center gap-2 px-3 h-[52px] border-b border-line shrink-0">
-      <div class="flex items-center gap-0.5 p-[2px] rounded-[6px]" style="background: rgba(118, 118, 128, 0.09)">
+      <div class="flex items-center gap-0.5 p-[3px] rounded-[7px] bg-inset">
         <button
           v-for="t in [
             { k: 'prompt', l: '提示词' },
@@ -89,11 +89,12 @@ const promptPreview = computed(() => {
             { k: 'variables', l: '变量' },
           ]"
           :key="t.k"
-          class="px-2 h-[26px] rounded-[6px] text-[12px] whitespace-nowrap transition-all duration-200"
-          :style="
+          type="button"
+          class="px-2 h-[26px] rounded-[5px] text-[12px] whitespace-nowrap transition-[background-color,color,box-shadow] duration-150"
+          :class="
             tab === t.k
-              ? 'background:#fff;color:#1C1C1E;font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,0.10)'
-              : 'color:rgba(60,60,67,0.6)'
+              ? 'bg-elevated text-ink font-semibold shadow-sm'
+              : 'text-muted hover:text-ink'
           "
           @click="tab = t.k as any"
         >
@@ -161,9 +162,9 @@ const promptPreview = computed(() => {
             @update:value="(v: string[]) => patch({ opening_questions: v })"
           />
         </div>
-        <div class="border border-line rounded-[8px] p-2.5 bg-[#F7F7F9]">
+        <div class="border border-line rounded-[8px] p-2.5 bg-subtle">
           <div class="text-[11.5px] text-muted mb-1">Prompt 预览（变量已高亮占位）</div>
-          <pre class="text-[11.5px] text-[rgba(60,60,67,0.7)] whitespace-pre-wrap break-words font-mono max-h-[140px] overflow-y-auto">{{ promptPreview || '（空）' }}</pre>
+          <pre class="text-[11.5px] text-ink-2 whitespace-pre-wrap break-words font-mono max-h-[140px] overflow-y-auto">{{ promptPreview || '（空）' }}</pre>
         </div>
       </template>
 
@@ -307,7 +308,7 @@ const promptPreview = computed(() => {
             @update:value="(v: number) => patch({ knowledge_threshold: v })"
           />
         </div>
-        <div class="text-[11.5px] text-muted bg-[#F7F7F9] border border-line rounded-[8px] p-2.5 leading-5">
+        <div class="text-[11.5px] text-muted bg-subtle border border-line rounded-[8px] p-2.5 leading-5">
           检索流程：用户提问 → 向量化 → 在所选知识库中召回 Top K 片段 → 注入
           <code v-pre>{{knowledge_context}}</code> → 交由模型生成回答并标注来源。
         </div>
@@ -347,7 +348,10 @@ const promptPreview = computed(() => {
             <RouterLink to="/tools" class="text-primary hover:underline">前往工具管理</RouterLink>
           </div>
         </div>
-        <div class="text-[11.5px] text-muted bg-[rgba(255,149,0,0.12)] border border-[#FDE68A] rounded-[6px] p-2.5 leading-5">
+        <div
+          class="text-[11.5px] rounded-[6px] p-2.5 leading-5"
+          style="color: var(--la-warning-text); background: var(--la-warning-bg); border: 1px solid var(--la-warning-border)"
+        >
           工具返回内容视为不可信输入，不会提升为系统指令；每次调用均受超时与最大调用次数限制。
         </div>
       </template>

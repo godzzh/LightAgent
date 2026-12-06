@@ -1,7 +1,9 @@
 """工作流服务：执行、事件持久化。"""
 from __future__ import annotations
 
+import asyncio
 import time
+import uuid
 from typing import Any, AsyncIterator, Optional
 
 from loguru import logger
@@ -21,6 +23,10 @@ async def stream_workflow(
     *,
     workflow_id: str,
     inputs: dict[str, Any],
+    query: Optional[str] = None,
+    history: Optional[list[dict[str, str]]] = None,
+    conversation_id: Optional[str] = None,
+    conversation_variables: Optional[dict[str, Any]] = None,
     application_id: Optional[str] = None,
     source: str = "debug",
     total_timeout: float = 300.0,
@@ -32,12 +38,16 @@ async def stream_workflow(
             raise NotFoundError("工作流不存在")
 
         engine = WorkflowEngine(wf.graph or {})
+        merged_inputs = dict(inputs or {})
+        effective_query = query if query is not None else str(merged_inputs.get("query") or "")
+        if effective_query and "query" not in merged_inputs:
+            merged_inputs["query"] = effective_query
 
         run = WorkflowRun(
             workflow_id=wf.id,
             application_id=application_id,
             status="running",
-            inputs=inputs,
+            inputs=merged_inputs,
             started_at=utcnow(),
             source=source,
         )
@@ -45,36 +55,79 @@ async def stream_workflow(
         await db.commit()
         await db.refresh(run)
 
-        yield {"event": "run_started", "data": {"run_id": run.id, "workflow_id": wf.id}}
-        yield {"event": "graph_loaded", "data": {"node_count": len((wf.graph or {}).get("nodes", []))}}
+        yield {"event": "run_started", "data": {"run_id": run.id, "workflow_id": wf.id, "mode": wf.mode}}
+        yield {"event": "graph_loaded", "data": {"node_count": len(engine.nodes)}}
 
         async def get_provider(model_config_id: Optional[str]):
             cfg = await get_model_config(db, model_config_id)
             provider = await build_provider_for_config(db, cfg)
             return provider, cfg
 
-        async def retrieve(dataset_ids: list[str], query: str, top_k: int, threshold: float):
-            return await retrieve_segments(db, dataset_ids, query, top_k, threshold)
+        async def retrieve(dataset_ids: list[str], q: str, top_k: int, threshold: float):
+            return await retrieve_segments(db, dataset_ids, q, top_k, threshold)
 
-        ctx = NodeContext(db=db, get_provider=get_provider, retrieve=retrieve, run_inputs=inputs)
+        env_map: dict[str, Any] = {}
+        for item in wf.environment_variables or []:
+            if isinstance(item, dict) and item.get("name"):
+                env_map[item["name"]] = item.get("value", "")
+
+        conv_map: dict[str, Any] = {}
+        for item in wf.conversation_variables or []:
+            if isinstance(item, dict) and item.get("name"):
+                conv_map[item["name"]] = item.get("value", "")
+        if conversation_variables:
+            conv_map.update(conversation_variables)
+
+        sys_map: dict[str, Any] = {
+            "query": effective_query,
+            "conversation_id": conversation_id or uuid.uuid4().hex,
+            "dialogue_count": (len(history or []) // 2) + 1,
+            "user_id": "current_user",
+        }
+
+        ctx = NodeContext(
+            db=db,
+            variables={"sys": sys_map, "env": env_map, "conv": conv_map},
+            get_provider=get_provider,
+            retrieve=retrieve,
+            run_inputs=merged_inputs,
+            history=list(history or []),
+            mode=wf.mode or "workflow",
+        )
+
+        # 使用事件队列实时转发 node_token 与引擎主事件
+        queue: asyncio.Queue[Optional[dict[str, Any]]] = asyncio.Queue()
 
         async def emit(event: str, data: dict) -> None:
-            # 由 stream() 统一转发，此处仅用于节点内部 token 事件，不做持久化
-            pass
+            await queue.put({"event": event, "data": data})
 
         ctx.emit = emit
+
+        async def producer() -> None:
+            try:
+                async for ev in engine.stream(merged_inputs, ctx, total_timeout=total_timeout):
+                    await queue.put(ev)
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("workflow run failed")
+                await queue.put({"event": "run_error", "data": {"message": str(exc)}})
+            finally:
+                await queue.put(None)
+
+        task = asyncio.create_task(producer())
 
         node_row_map: dict[str, WorkflowNodeRun] = {}
         error_msg = ""
         outputs: dict[str, Any] = {}
         usage: dict[str, Any] = {}
         try:
-            async for ev in engine.stream(inputs, ctx, total_timeout=total_timeout):
+            while True:
+                ev = await queue.get()
+                if ev is None:
+                    break
                 etype = ev["event"]
                 data = ev["data"]
 
                 if etype == "run_started":
-                    # 引擎的 run_started 携带拓扑顺序，补充 run_id 后统一转发
                     yield {"event": "run_planned", "data": {**data, "run_id": run.id}}
                     continue
 
@@ -102,16 +155,22 @@ async def stream_workflow(
                 elif etype == "run_completed":
                     outputs = data.get("outputs") or {}
                     usage = data.get("usage") or {}
-                    yield {"event": "run_completed", "data": {**data, "run_id": run.id}}
+                    yield {
+                        "event": "run_completed",
+                        "data": {**data, "run_id": run.id, "conversation_variables": ctx.variables.get("conv", {})},
+                    }
                     continue
                 elif etype == "run_error":
                     error_msg = data.get("message", "执行失败")
 
                 yield ev
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("workflow run failed")
-            error_msg = str(exc)
-            yield {"event": "run_error", "data": {"message": error_msg}}
+        finally:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
 
         duration_ms = int((time.perf_counter() - started) * 1000)
         run.status = "failed" if error_msg else "succeeded"
@@ -128,11 +187,26 @@ async def stream_workflow(
 
 
 async def run_workflow(
-    *, workflow_id: str, inputs: dict[str, Any], application_id: Optional[str] = None, source: str = "api"
+    *,
+    workflow_id: str,
+    inputs: dict[str, Any],
+    query: Optional[str] = None,
+    history: Optional[list[dict[str, str]]] = None,
+    conversation_id: Optional[str] = None,
+    conversation_variables: Optional[dict[str, Any]] = None,
+    application_id: Optional[str] = None,
+    source: str = "api",
 ) -> dict[str, Any]:
     result: dict[str, Any] = {}
     async for ev in stream_workflow(
-        workflow_id=workflow_id, inputs=inputs, application_id=application_id, source=source
+        workflow_id=workflow_id,
+        inputs=inputs,
+        query=query,
+        history=history,
+        conversation_id=conversation_id,
+        conversation_variables=conversation_variables,
+        application_id=application_id,
+        source=source,
     ):
         if ev["event"] == "run_completed":
             result = ev["data"]

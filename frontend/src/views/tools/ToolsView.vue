@@ -232,7 +232,7 @@ onMounted(load)
                     <span
                       v-for="p in t.parameters"
                       :key="p.name"
-                      class="text-[10.5px] px-1.5 py-0.5 rounded bg-[#F7F7F9] border border-line text-[#8E8E93] font-mono"
+                      class="text-[10.5px] px-1.5 py-0.5 rounded bg-subtle border border-line text-muted font-mono"
                     >
                       {{ p.name }}{{ p.required ? '*' : '' }}
                     </span>
@@ -255,7 +255,10 @@ onMounted(load)
           </EmptyState>
           <div v-else class="divide-y divide-[rgba(118,118,128,0.08)] pb-4">
             <div v-for="t in custom" :key="t.id" class="flex flex-wrap items-center gap-3 py-2.5">
-              <span class="w-8 h-8 rounded-[6px] bg-[rgba(255,149,0,0.12)] text-[#C86A00] flex items-center justify-center">
+              <span
+                class="w-8 h-8 rounded-[6px] flex items-center justify-center"
+                style="background: var(--la-warning-bg); color: var(--la-warning-text)"
+              >
                 <LaIcon name="globe" :size="15" />
               </span>
               <div class="min-w-0 flex-1">

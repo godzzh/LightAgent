@@ -89,6 +89,8 @@ export interface Application {
   updated_at: string
 }
 
+export type ModelType = 'llm' | 'embedding' | 'rerank' | 'speech2text' | 'tts'
+
 export interface ModelProvider {
   id: string
   name: string
@@ -99,6 +101,14 @@ export interface ModelProvider {
   enabled: boolean
   is_default: boolean
   remark?: string
+  description?: string
+  credential_status?: 'valid' | 'invalid' | 'unverified'
+  last_error?: string
+  organization?: string
+  api_key_required?: boolean
+  supported_model_types?: ModelType[]
+  help_url?: string
+  created_at?: string
   configs?: ModelConfig[]
 }
 
@@ -107,7 +117,9 @@ export interface ModelConfig {
   provider_id: string
   display_name: string
   model_name: string
-  model_type: 'llm' | 'embedding' | 'rerank'
+  model_type: ModelType
+  mode?: string
+  features?: string[]
   temperature: number
   top_p: number
   max_tokens: number
@@ -116,14 +128,72 @@ export interface ModelConfig {
   supports_tool_call: boolean
   is_default: boolean
   enabled: boolean
+  remark?: string
   provider_name?: string
+  provider_type?: string
+  created_at?: string
+}
+
+export interface RecommendedModel {
+  model_name: string
+  display_name: string
+  model_type: ModelType
+  mode?: string
+  context_window: number
+  max_tokens: number
+  supports_tool_call?: boolean
+  supports_streaming?: boolean
+  features?: string[]
+}
+
+export interface ProviderPreset {
+  type: string
+  name: string
+  organization: string
+  description: string
+  base_url: string
+  api_key_required: boolean
+  allow_multiple?: boolean
+  help_url?: string
+  supported_model_types: ModelType[]
+  recommended_models: RecommendedModel[]
+}
+
+export interface DefaultModelEntry {
+  id: string
+  provider_id: string
+  provider_name: string
+  provider_type: string
+  display_name: string
+  model_name: string
+  model_type: ModelType
+  context_window: number
+  mode?: string
+  features?: string[]
+}
+
+export type DefaultModelsMap = Record<ModelType, DefaultModelEntry | null>
+
+export interface RetrievalModel {
+  search_method: 'semantic_search' | 'full_text_search' | 'hybrid_search'
+  reranking_enable?: boolean
+  reranking_model_id?: string | null
+  top_k: number
+  score_threshold_enabled: boolean
+  score_threshold: number
+  weights: number
 }
 
 export interface Dataset {
   id: string
   name: string
   description: string
+  icon?: string
+  icon_bg?: string
   embedding_model_id?: string | null
+  indexing_technique?: 'high_quality' | 'economy'
+  doc_form?: 'text_model' | 'qa_model'
+  retrieval_model?: RetrievalModel
   chunk_size: number
   chunk_overlap: number
   split_strategy: 'fixed' | 'paragraph' | 'heading' | 'separator'
@@ -149,16 +219,35 @@ export interface KDocument {
   error?: string
   char_count: number
   chunk_count: number
+  enabled?: boolean
+  archived?: boolean
+  hit_count?: number
+  doc_form?: string
   created_at: string
+  updated_at?: string
 }
 
 export interface Segment {
   id: string
   position: number
   content: string
+  answer?: string
   tokens: number
   heading?: string
+  keywords?: string[]
+  enabled?: boolean
+  hit_count?: number
   has_embedding: boolean
+  created_at?: string
+}
+
+export interface DatasetQueryItem {
+  id: string
+  query: string
+  search_method: string
+  hit_count: number
+  source: string
+  created_at: string
 }
 
 export interface RetrieveHit {
@@ -166,8 +255,11 @@ export interface RetrieveHit {
   document_id: string
   document_name: string
   content: string
+  answer?: string
+  keywords?: string[]
   score: number
   position: number
+  tokens?: number
   heading?: string
 }
 
@@ -192,23 +284,45 @@ export interface Tool {
   enabled: boolean
 }
 
+export type WorkflowMode = 'workflow' | 'chatflow'
+
 export interface NodeDefinition {
   type: string
   label: string
   description: string
   icon: string
   color: string
+  category?: 'core' | 'logic' | 'transform' | 'utilities'
+  modes?: WorkflowMode[]
   outputs: { name: string; type: string }[]
   branches?: string[]
+}
+
+export interface WorkflowVarItem {
+  name: string
+  type: 'string' | 'number' | 'boolean' | 'object' | 'secret'
+  value: any
+  description?: string
 }
 
 export interface Workflow {
   id: string
   name: string
   description: string
-  graph: { nodes: any[]; edges: any[] }
+  mode: WorkflowMode
+  icon?: string
+  icon_bg?: string
+  graph: { nodes: any[]; edges: any[]; node_count?: number }
+  features?: {
+    welcome_message?: string
+    opening_questions?: string[]
+    show_citation?: boolean
+  }
+  environment_variables?: WorkflowVarItem[]
+  conversation_variables?: WorkflowVarItem[]
   version: number
   status: string
+  published_at?: string | null
   run_count: number
   created_at: string
   updated_at: string

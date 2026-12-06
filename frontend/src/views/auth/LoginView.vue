@@ -407,6 +407,7 @@ async function submit() {
 /* 提交按钮 */
 .auth-submit {
   height: 46px !important; margin-top: 6px;
+  color: #ffffff !important;
   font-size: 14.5px !important; font-weight: 600 !important;
   border-radius: 4px !important;
   background: linear-gradient(100deg, #2a5cff, #184cff) !important;

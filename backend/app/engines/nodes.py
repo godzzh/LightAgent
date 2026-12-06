@@ -20,80 +20,133 @@ from app.models.model_provider import ModelConfig
 from app.providers.base import BaseLLMProvider, ChatMessage, Usage
 from app.utils.net import validate_public_url
 
-# 前端节点面板元数据
+# 前端节点面板元数据（参考 Dify 节点目录与分类）
 NODE_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "start",
         "label": "开始",
-        "description": "定义工作流输入参数",
+        "description": "定义工作流启动时的输入参数与系统变量",
         "icon": "play",
-        "color": "#2563EB",
+        "color": "#2970FF",
+        "category": "core",
+        "modes": ["workflow", "chatflow"],
         "outputs": [],
     },
     {
         "type": "llm",
-        "label": "大模型",
-        "description": "调用大语言模型生成内容",
+        "label": "LLM",
+        "description": "调用大语言模型回答问题或处理自然语言任务",
         "icon": "sparkles",
-        "color": "#7C3AED",
+        "color": "#6172F3",
+        "category": "core",
+        "modes": ["workflow", "chatflow"],
         "outputs": [{"name": "text", "type": "string"}, {"name": "usage", "type": "object"}],
     },
     {
         "type": "knowledge",
         "label": "知识检索",
-        "description": "从知识库检索相关片段",
+        "description": "允许从知识库中查询与用户问题相关的文本内容",
         "icon": "book",
-        "color": "#0EA5E9",
+        "color": "#F79009",
+        "category": "core",
+        "modes": ["workflow", "chatflow"],
         "outputs": [{"name": "documents", "type": "array"}, {"name": "text", "type": "string"}],
     },
     {
-        "type": "http",
-        "label": "HTTP 请求",
-        "description": "调用外部 HTTP 接口",
-        "icon": "globe",
-        "color": "#F59E0B",
-        "outputs": [{"name": "status_code", "type": "number"}, {"name": "body", "type": "object"}],
-    },
-    {
-        "type": "code",
-        "label": "代码",
-        "description": "受限表达式处理数据（安全沙箱）",
-        "icon": "code",
-        "color": "#334155",
-        "outputs": [{"name": "result", "type": "any"}],
-    },
-    {
-        "type": "condition",
-        "label": "条件分支",
-        "description": "按条件选择不同分支",
-        "icon": "git-branch",
-        "color": "#EC4899",
-        "outputs": [{"name": "result", "type": "boolean"}],
-        "branches": ["true", "false"],
-    },
-    {
-        "type": "variable",
-        "label": "变量赋值",
-        "description": "设置或修改变量",
-        "icon": "variable",
-        "color": "#14B8A6",
-        "outputs": [{"name": "value", "type": "any"}],
-    },
-    {
         "type": "answer",
-        "label": "输出",
-        "description": "定义最终输出内容",
+        "label": "直接回复",
+        "description": "定义一个聊天对话的直接回复内容（支持流式输出）",
         "icon": "message",
-        "color": "#16A34A",
-        "outputs": [],
+        "color": "#F79009",
+        "category": "core",
+        "modes": ["chatflow", "workflow"],
+        "outputs": [{"name": "answer", "type": "string"}],
     },
     {
         "type": "end",
         "label": "结束",
-        "description": "结束工作流",
+        "description": "定义一个编排工作流的结束类型及结构化输出变量",
         "icon": "flag",
-        "color": "#64748B",
+        "color": "#F79009",
+        "category": "core",
+        "modes": ["workflow"],
         "outputs": [],
+    },
+    {
+        "type": "question_classifier",
+        "label": "问题分类器",
+        "description": "使用大模型定义问题的分类条件，路由至不同下游分支",
+        "icon": "route",
+        "color": "#16B364",
+        "category": "logic",
+        "modes": ["workflow", "chatflow"],
+        "outputs": [{"name": "class_name", "type": "string"}, {"name": "class_id", "type": "string"}],
+        "branches": ["class_1", "class_2"],
+    },
+    {
+        "type": "condition",
+        "label": "条件分支",
+        "description": "允许根据 IF / ELIF / ELSE 条件将工作流拆分为多个分支",
+        "icon": "git-branch",
+        "color": "#06AED4",
+        "category": "logic",
+        "modes": ["workflow", "chatflow"],
+        "outputs": [{"name": "result", "type": "boolean"}, {"name": "branch", "type": "string"}],
+        "branches": ["true", "false"],
+    },
+    {
+        "type": "code",
+        "label": "代码执行",
+        "description": "执行受限表达式转换和计算上游数据（安全沙箱）",
+        "icon": "code",
+        "color": "#2E90FA",
+        "category": "transform",
+        "modes": ["workflow", "chatflow"],
+        "outputs": [{"name": "result", "type": "any"}],
+    },
+    {
+        "type": "template",
+        "label": "模板转换",
+        "description": "使用变量模板将多个上游字段拼装为目标文本格式",
+        "icon": "fileText",
+        "color": "#2E90FA",
+        "category": "transform",
+        "modes": ["workflow", "chatflow"],
+        "outputs": [{"name": "output", "type": "string"}],
+    },
+    {
+        "type": "variable_aggregator",
+        "label": "变量聚合器",
+        "description": "将多路分支的变量聚合为一个变量，供下游节点统一引用",
+        "icon": "gitMerge",
+        "color": "#2E90FA",
+        "category": "transform",
+        "modes": ["workflow", "chatflow"],
+        "outputs": [{"name": "output", "type": "any"}],
+    },
+    {
+        "type": "variable",
+        "label": "变量赋值",
+        "description": "向会话变量或上下文变量写入计算结果",
+        "icon": "variable",
+        "color": "#2E90FA",
+        "category": "transform",
+        "modes": ["workflow", "chatflow"],
+        "outputs": [{"name": "value", "type": "any"}],
+    },
+    {
+        "type": "http",
+        "label": "HTTP 请求",
+        "description": "允许通过 HTTP 协议发送服务器请求获取外部数据",
+        "icon": "globe",
+        "color": "#875BF7",
+        "category": "utilities",
+        "modes": ["workflow", "chatflow"],
+        "outputs": [
+            {"name": "status_code", "type": "number"},
+            {"name": "body", "type": "object"},
+            {"name": "text", "type": "string"},
+        ],
     },
 ]
 
@@ -109,11 +162,14 @@ class NodeContext:
     db: AsyncSession
     variables: dict[str, Any] = field(default_factory=dict)  # node_id -> outputs
     get_provider: Optional[Callable[[Optional[str]], Awaitable[tuple[BaseLLMProvider, ModelConfig]]]] = None
-    retrieve: Optional[Callable[[list[str], str, int, float], Awaitable[list[dict]]]] = None
+    retrieve: Optional[Callable[..., Awaitable[list[dict]]]] = None
     emit: Optional[Callable[[str, dict], Awaitable[None]]] = None
     usage: Usage = field(default_factory=Usage)
     run_inputs: dict[str, Any] = field(default_factory=dict)
+    history: list[dict[str, str]] = field(default_factory=list)
+    mode: str = "workflow"
     answer: Optional[str] = None
+    end_outputs: Optional[dict[str, Any]] = None
 
     async def send(self, event: str, data: dict) -> None:
         if self.emit:
@@ -148,6 +204,8 @@ async def run_start(node: dict, ctx: NodeContext) -> dict:
     # 透传未声明的输入（宽松模式，方便调试）
     for k, v in ctx.run_inputs.items():
         outputs.setdefault(k, v)
+    # 同步暴露 start 别名，方便 {{start.xxx}} 与 {{start_1.xxx}} 两种引用方式
+    ctx.variables["start"] = outputs
     return outputs
 
 
@@ -157,14 +215,35 @@ async def run_llm(node: dict, ctx: NodeContext) -> dict:
     if not ctx.get_provider:
         raise NodeExecutionError("模型服务不可用")
     provider, cfg = await ctx.get_provider(data.get("model_config_id"))
-    system_prompt = ctx.resolve(data.get("system_prompt") or "")
-    user_prompt = ctx.resolve(data.get("user_prompt") or "")
+    system_prompt = str(ctx.resolve(data.get("system_prompt") or "") or "")
+    user_prompt = str(ctx.resolve(data.get("user_prompt") or "") or "")
+    context_var = data.get("context_variable") or ""
+    if context_var:
+        ctx_text = resolve_path(context_var.strip("{} "), ctx.variables)
+        if ctx_text:
+            system_prompt = f"{system_prompt}\n\n[参考知识上下文]\n{ctx_text}".strip()
     if not user_prompt:
-        raise ValidationFailedError("大模型节点缺少用户提示词")
+        if ctx.mode == "chatflow" and (ctx.variables.get("sys") or {}).get("query"):
+            user_prompt = str(ctx.variables["sys"]["query"])
+        else:
+            raise ValidationFailedError("大模型节点缺少用户提示词")
 
-    messages = []
+    messages: list[ChatMessage] = []
     if system_prompt:
         messages.append(ChatMessage(role="system", content=render_template(system_prompt, ctx.variables)))
+
+    # Chatflow 多轮对话记忆注入
+    memory_enabled = data.get("memory_enabled")
+    if memory_enabled is None:
+        memory_enabled = ctx.mode == "chatflow"
+    if memory_enabled and ctx.history:
+        window = int(data.get("memory_window") or 10)
+        for msg in ctx.history[-window * 2 :]:
+            role = msg.get("role")
+            content = msg.get("content") or ""
+            if role in ("user", "assistant") and content:
+                messages.append(ChatMessage(role=role, content=content))
+
     messages.append(ChatMessage(role="user", content=render_template(user_prompt, ctx.variables)))
 
     text_parts: list[str] = []
@@ -222,7 +301,7 @@ async def run_http(node: dict, ctx: NodeContext) -> dict:
     url = validate_public_url(str(url))
     method = str(data.get("method") or "GET").upper()
     headers = ctx.resolve(data.get("headers") or {})
-    params = ctx.resolve(data.get("params") or {})
+    params = ctx.resolve(data.get("params_obj") or data.get("params") or {})
     body = ctx.resolve(data.get("body"))
     timeout = float(data.get("timeout") or 20)
     try:
@@ -302,11 +381,120 @@ def _compare(left: Any, op: str, right: Any) -> bool:
 
 async def run_condition(node: dict, ctx: NodeContext) -> dict:
     data = node.get("data") or {}
+    cases = data.get("cases")
+    if isinstance(cases, list) and cases:
+        for idx, case in enumerate(cases):
+            case_id = str(case.get("id") or ("true" if idx == 0 else f"case_{idx + 1}"))
+            logical_op = str(case.get("logical_operator") or "and").lower()
+            conds = case.get("conditions") or []
+            if not conds:
+                continue
+            results = []
+            for cond in conds:
+                raw_var = cond.get("variable") or cond.get("left") or ""
+                if isinstance(raw_var, str) and raw_var and "{{" not in raw_var:
+                    left_val = resolve_path(raw_var, ctx.variables)
+                else:
+                    left_val = ctx.resolve(raw_var)
+                right_val = ctx.resolve(cond.get("value") if "value" in cond else cond.get("right"))
+                op = cond.get("operator") or "eq"
+                results.append(_compare(left_val, op, right_val))
+            matched = all(results) if logical_op == "and" else any(results)
+            if matched:
+                return {"result": True, "branch": case_id}
+        return {"result": False, "branch": "false"}
+
     left = ctx.resolve(data.get("left"))
     right = ctx.resolve(data.get("right"))
     op = data.get("operator") or "eq"
     result = _compare(left, op, right)
     return {"result": result, "branch": "true" if result else "false"}
+
+
+# ------------------------------------------------------- question_classifier
+async def run_question_classifier(node: dict, ctx: NodeContext) -> dict:
+    data = node.get("data") or {}
+    classes: list[dict[str, Any]] = data.get("classes") or []
+    if not classes:
+        raise ValidationFailedError("问题分类器至少需要配置一个分类")
+    query_raw = data.get("query") or "{{sys.query}}"
+    query = str(ctx.resolve(query_raw) or "").strip()
+    if not query:
+        raise ValidationFailedError("问题分类器缺少输入问题")
+
+    if not ctx.get_provider:
+        raise NodeExecutionError("模型服务不可用")
+    provider, cfg = await ctx.get_provider(data.get("model_config_id"))
+    instruction = str(data.get("instruction") or "").strip()
+    class_lines = "\n".join(
+        f"- id: {c.get('id')} | name: {c.get('name')}" for c in classes
+    )
+    sys_msg = (
+        "你是一个精准的意图分类器。请严格从以下分类中选择最匹配的一项，仅返回 JSON："
+        '{"class_id": "<id>", "class_name": "<name>"}\n'
+        f"可选分类：\n{class_lines}"
+    )
+    if instruction:
+        sys_msg += f"\n附加指令：{instruction}"
+
+    parts: list[str] = []
+    usage = Usage()
+    async for ev in provider.chat_stream(
+        cfg.model_name,
+        [ChatMessage(role="system", content=sys_msg), ChatMessage(role="user", content=query)],
+        temperature=0.0,
+        max_tokens=200,
+    ):
+        if ev["type"] == "token":
+            parts.append(ev["content"])
+        elif ev["type"] == "usage":
+            usage = Usage(**ev["usage"])
+    ctx.usage.add(usage)
+    raw_text = "".join(parts).strip()
+
+    chosen = classes[0]
+    try:
+        start_idx = raw_text.find("{")
+        end_idx = raw_text.rfind("}")
+        if start_idx != -1 and end_idx != -1:
+            parsed = json.loads(raw_text[start_idx : end_idx + 1])
+            cid = str(parsed.get("class_id") or "")
+            cname = str(parsed.get("class_name") or "")
+            for c in classes:
+                if str(c.get("id")) == cid or (cname and str(c.get("name")) == cname):
+                    chosen = c
+                    break
+    except Exception:  # noqa: BLE001
+        for c in classes:
+            if str(c.get("name") or "") and str(c.get("name")) in raw_text:
+                chosen = c
+                break
+
+    cid = str(chosen.get("id") or "class_1")
+    cname = str(chosen.get("name") or cid)
+    return {"class_id": cid, "class_name": cname, "branch": cid}
+
+
+# ------------------------------------------------------------------ template
+async def run_template(node: dict, ctx: NodeContext) -> dict:
+    data = node.get("data") or {}
+    template_str = str(data.get("template") or "")
+    rendered = render_template(template_str, ctx.variables, strict=False, keep_unknown=False)
+    return {"output": rendered}
+
+
+# ------------------------------------------------------- variable_aggregator
+async def run_variable_aggregator(node: dict, ctx: NodeContext) -> dict:
+    data = node.get("data") or {}
+    var_paths: list[str] = data.get("variables") or []
+    for path in var_paths:
+        cleaned = str(path).strip().strip("{}").strip()
+        if not cleaned:
+            continue
+        val = resolve_path(cleaned, ctx.variables)
+        if val not in (None, "", [], {}):
+            return {"output": val}
+    return {"output": ""}
 
 
 # ------------------------------------------------------------------ variable
@@ -317,6 +505,7 @@ async def run_variable(node: dict, ctx: NodeContext) -> dict:
         raise ValidationFailedError("变量赋值节点缺少变量名")
     value = ctx.resolve(data.get("value"))
     ctx.variables.setdefault("__vars__", {})[name] = value
+    ctx.variables.setdefault("conv", {})[name] = value
     return {"name": name, "value": value}
 
 
@@ -332,6 +521,26 @@ async def run_answer(node: dict, ctx: NodeContext) -> dict:
 
 
 async def run_end(node: dict, ctx: NodeContext) -> dict:
+    data = node.get("data") or {}
+    output_defs: list[dict[str, Any]] = data.get("outputs") or []
+    if output_defs:
+        result: dict[str, Any] = {}
+        for item in output_defs:
+            key = str(item.get("name") or "").strip()
+            selector = str(item.get("value_selector") or "").strip()
+            if not key:
+                continue
+            if "{{" in selector:
+                result[key] = render_template(selector, ctx.variables, strict=False, keep_unknown=False)
+            elif selector:
+                result[key] = resolve_path(selector, ctx.variables)
+            else:
+                result[key] = ""
+        ctx.end_outputs = result
+        if not ctx.answer and len(result) == 1:
+            only_val = next(iter(result.values()))
+            ctx.answer = str(only_val) if only_val is not None else ""
+        return result
     return {"output": ctx.answer or ""}
 
 
@@ -342,6 +551,9 @@ NODE_EXECUTORS: dict[str, Callable[[dict, NodeContext], Awaitable[dict]]] = {
     "http": run_http,
     "code": run_code,
     "condition": run_condition,
+    "question_classifier": run_question_classifier,
+    "template": run_template,
+    "variable_aggregator": run_variable_aggregator,
     "variable": run_variable,
     "answer": run_answer,
     "end": run_end,

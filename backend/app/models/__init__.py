@@ -5,7 +5,7 @@ from app.models.application import (
     Conversation,
     Message,
 )
-from app.models.knowledge import Dataset, Document, DocumentSegment
+from app.models.knowledge import Dataset, DatasetQuery, Document, DocumentSegment
 from app.models.model_provider import ModelConfig, ModelProvider
 from app.models.run import AgentRun, AgentStep, LlmCallLog
 from app.models.tool import Tool
@@ -19,6 +19,7 @@ __all__ = [
     "Conversation",
     "Message",
     "Dataset",
+    "DatasetQuery",
     "Document",
     "DocumentSegment",
     "ModelConfig",

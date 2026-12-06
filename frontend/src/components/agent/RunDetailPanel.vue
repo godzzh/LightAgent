@@ -33,19 +33,19 @@ const statusText = computed(() => {
 const statusStyle = computed(() => {
   switch (props.run?.status) {
     case 'running':
-      return 'background:rgba(24,76,255,0.12);color:#184CFF'
+      return 'background:var(--la-info-bg);color:var(--la-info-text)'
     case 'succeeded':
-      return 'background:rgba(52,199,89,0.14);color:#248A3D'
+      return 'background:var(--la-success-bg);color:var(--la-success-text)'
     case 'failed':
-      return 'background:rgba(255,59,48,0.12);color:#D70015'
+      return 'background:var(--la-error-bg);color:var(--la-error-text)'
     default:
-      return 'background:rgba(118,118,128,0.10);color:#8E8E93'
+      return 'background:var(--la-neutral-bg);color:var(--la-neutral-text)'
   }
 })
 </script>
 
 <template>
-  <div class="h-full flex flex-col min-h-0 bg-white">
+  <div class="h-full flex flex-col min-h-0 bg-elevated">
     <div class="h-[52px] shrink-0 px-4 flex items-center justify-between border-b border-line">
       <span class="text-[14px] font-semibold text-ink tracking-tight">运行详情</span>
       <span class="la-pill" :style="statusStyle">
@@ -103,7 +103,7 @@ const statusStyle = computed(() => {
             class="rounded-[6px] px-2.5 py-2"
             style="background: rgba(118, 118, 128, 0.07)"
           >
-            <summary class="cursor-pointer text-[11.5px] text-[rgba(60,60,67,0.72)]">
+            <summary class="cursor-pointer text-[11.5px] text-ink-2">
               [{{ i + 1 }}] {{ k.document_name }} · {{ k.score.toFixed(3) }}
             </summary>
             <div class="text-[11px] text-muted mt-1 whitespace-pre-wrap max-h-32 overflow-y-auto">
@@ -137,20 +137,20 @@ const statusStyle = computed(() => {
               <span class="text-[11.5px] font-semibold text-ink">{{ t.name }}</span>
               <span
                 class="text-[10.5px] font-medium"
-                :style="t.error ? 'color:#D70015' : 'color:#248A3D'"
+                :style="t.error ? 'color:var(--la-error-text)' : 'color:var(--la-success-text)'"
               >
                 {{ t.error ? '失败' : `成功 · ${t.durationMs || 0}ms` }}
               </span>
             </div>
             <div class="text-[10.5px] text-muted mt-1 break-all">
-              <span class="text-[#8E8E93]">入参：</span>{{ JSON.stringify(t.arguments) }}
+              <span class="text-muted">入参：</span>{{ JSON.stringify(t.arguments) }}
             </div>
-            <div v-if="t.error" class="text-[10.5px] mt-1" style="color: #d70015">{{ t.error }}</div>
+            <div v-if="t.error" class="text-[10.5px] mt-1" style="color: var(--la-error-text)">{{ t.error }}</div>
             <div
               v-else
-              class="text-[10.5px] text-[rgba(60,60,67,0.7)] mt-1 max-h-28 overflow-y-auto whitespace-pre-wrap break-all"
+              class="text-[10.5px] text-ink-2 mt-1 max-h-28 overflow-y-auto whitespace-pre-wrap break-all"
             >
-              <span class="text-[#8E8E93]">结果：</span>{{ JSON.stringify(t.output).slice(0, 600) }}
+              <span class="text-muted">结果：</span>{{ JSON.stringify(t.output).slice(0, 600) }}
             </div>
           </div>
         </div>

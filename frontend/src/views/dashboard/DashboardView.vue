@@ -9,80 +9,110 @@ import StatusTag from '@/components/common/StatusTag.vue'
 import VEcharts from '@/components/common/VEcharts/index.vue'
 import LaIcon from '@/components/common/LaIcon.vue'
 import { dashboardApi } from '@/api/auth'
+import { useThemeStore } from '@/stores/theme'
 import { formatNumber, truncate, formatDate, formatDuration } from '@/utils/format'
 
 const router = useRouter()
+const themeStore = useThemeStore()
 
 const loading = ref(true)
 const error = ref('')
 const overview = ref<any>(null)
-const recent = ref<any>({ applications: [], runs: [] })
+const recent = ref<any>({ applications: [], workflows: [], runs: [] })
 const trend = ref<any>({ trend: [], models: [] })
 
 const stats = computed(() => overview.value?.stats || {})
 
-const trendOption = computed(() => ({
-  grid: { left: 4, right: 8, top: 18, bottom: 0, containLabel: true },
-  tooltip: { trigger: 'axis', axisPointer: { type: 'line', lineStyle: { color: 'rgba(24,76,255,0.3)' } } },
-  xAxis: {
-    type: 'category',
-    boundaryGap: false,
-    data: (trend.value.trend || []).map((d: any) => d.date.slice(5)),
-    axisLine: { lineStyle: { color: 'rgba(60,60,67,0.13)' } },
-    axisLabel: { color: 'rgba(60,60,67,0.5)', fontSize: 11 },
-    axisTick: { show: false },
-  },
-  yAxis: {
-    type: 'value',
-    splitLine: { lineStyle: { color: 'rgba(60,60,67,0.07)' } },
-    axisLabel: { color: 'rgba(60,60,67,0.5)', fontSize: 11 },
-  },
-  series: [
-    {
-      type: 'line',
-      smooth: 0.4,
-      symbol: 'circle',
-      symbolSize: 6,
-      showSymbol: false,
-      emphasis: { scale: 1.4 },
-      data: (trend.value.trend || []).map((d: any) => d.count),
-      itemStyle: { color: '#184CFF', borderColor: '#fff', borderWidth: 2 },
-      lineStyle: { width: 2.5, color: '#184CFF', type: 'solid' },
-      areaStyle: {
-        color: {
-          type: 'linear',
-          x: 0,
-          y: 0,
-          x2: 0,
-          y2: 1,
-          colorStops: [
-            { offset: 0, color: 'rgba(24,76,255,0.20)' },
-            { offset: 1, color: 'rgba(24,76,255,0.01)' },
-          ],
-        },
+const trendOption = computed(() => {
+  const dark = themeStore.isDark
+  const lineColor = dark ? '#4D7CFF' : '#184CFF'
+  const axisLine = dark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(15, 23, 42, 0.10)'
+  const splitLine = dark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(15, 23, 42, 0.06)'
+  const labelColor = dark ? '#94A3B8' : '#64748B'
+  const pointBorder = dark ? '#161B26' : '#FFFFFF'
+
+  return {
+    grid: { left: 4, right: 24, top: 18, bottom: 2, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: {
+        type: 'line',
+        lineStyle: { color: dark ? 'rgba(77,124,255,0.45)' : 'rgba(24,76,255,0.3)' },
       },
     },
-  ],
-}))
+    xAxis: {
+      type: 'category',
+      boundaryGap: false,
+      data: (trend.value.trend || []).map((d: any) => d.date.slice(5)),
+      axisLine: { lineStyle: { color: axisLine } },
+      axisLabel: { color: labelColor, fontSize: 11.5 },
+      axisTick: { show: false },
+    },
+    yAxis: {
+      type: 'value',
+      splitLine: { lineStyle: { color: splitLine } },
+      axisLabel: { color: labelColor, fontSize: 11.5 },
+    },
+    series: [
+      {
+        type: 'line',
+        smooth: 0.35,
+        symbol: 'circle',
+        symbolSize: 6,
+        showSymbol: false,
+        emphasis: { scale: 1.35 },
+        data: (trend.value.trend || []).map((d: any) => d.count),
+        itemStyle: { color: lineColor, borderColor: pointBorder, borderWidth: 2 },
+        lineStyle: { width: 2.5, color: lineColor, type: 'solid' },
+        areaStyle: {
+          color: {
+            type: 'linear',
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: dark ? 'rgba(77,124,255,0.26)' : 'rgba(24,76,255,0.18)' },
+              { offset: 1, color: dark ? 'rgba(77,124,255,0.01)' : 'rgba(24,76,255,0.01)' },
+            ],
+          },
+        },
+      },
+    ],
+  }
+})
 
 const modelOption = computed(() => {
+  const dark = themeStore.isDark
   const models = trend.value.models || []
+  const sliceBorder = dark ? '#161B26' : '#FFFFFF'
+  const labelColor = dark ? '#CBD5E1' : '#475569'
+  const emptyColor = dark ? 'rgba(148, 163, 184, 0.2)' : 'rgba(100, 116, 139, 0.16)'
+
   return {
     tooltip: { trigger: 'item' },
-    legend: { bottom: 0, icon: 'circle', itemWidth: 7, itemHeight: 7 },
-    color: ['#184CFF', '#34C759', '#FF9500', '#AF52DE', '#30B0C7', '#5856D6'],
+    legend: {
+      bottom: 0,
+      icon: 'circle',
+      itemWidth: 8,
+      itemHeight: 8,
+      textStyle: { color: labelColor, fontSize: 12 },
+    },
+    color: dark
+      ? ['#4D7CFF', '#4ADE80', '#FBBF24', '#C084FC', '#38BDF8', '#818CF8']
+      : ['#184CFF', '#16A34A', '#D97706', '#9333EA', '#0891B2', '#4F46E5'],
     series: [
       {
         type: 'pie',
-        radius: ['52%', '72%'],
-        center: ['50%', '42%'],
+        radius: ['52%', '74%'],
+        center: ['50%', '43%'],
         avoidLabelOverlap: true,
         padAngle: 2,
-        itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 },
-        label: { show: true, formatter: '{b}', fontSize: 11, color: '#59595e' },
+        itemStyle: { borderRadius: 6, borderColor: sliceBorder, borderWidth: 2 },
+        label: { show: true, formatter: '{b}', fontSize: 11.5, color: labelColor },
         data: models.length
           ? models.map((m: any) => ({ name: m.name, value: m.count }))
-          : [{ name: '暂无调用', value: 1, itemStyle: { color: 'rgba(120,120,128,0.18)' } }],
+          : [{ name: '暂无调用', value: 1, itemStyle: { color: emptyColor } }],
       },
     ],
   }
@@ -109,32 +139,36 @@ async function load() {
 
 const quickActions = [
   {
-    label: '创建 Agent',
-    desc: '配置提示词与工具',
-    icon: 'robot',
-    to: '/applications',
-    bg: 'linear-gradient(160deg, #6B8CFF 0%, #184CFF 100%)',
+    label: '创建对话工作流',
+    desc: '支持多轮记忆与流式回复的 Chatflow',
+    icon: 'chatSmile',
+    to: '/workflows?create=chatflow',
+    bg: 'var(--la-info-bg)',
+    fg: 'var(--la-info-text)',
   },
   {
-    label: '创建工作流',
-    desc: '可视化节点编排',
+    label: '创建编排工作流',
+    desc: '可视化 DAG 节点连线与自动化批处理',
     icon: 'flow',
-    to: '/workflows',
-    bg: 'linear-gradient(160deg, #7B79E8 0%, #5856D6 100%)',
+    to: '/workflows?create=workflow',
+    bg: 'rgba(79, 70, 229, 0.13)',
+    fg: '#818CF8',
   },
   {
-    label: '创建知识库',
-    desc: '上传文档做 RAG',
+    label: '构建知识库',
+    desc: '三步导入文档、切片向量化与召回测试',
     icon: 'book',
-    to: '/knowledge',
-    bg: 'linear-gradient(160deg, #55C8DB 0%, #30B0C7 100%)',
+    to: '/knowledge/create',
+    bg: 'rgba(8, 145, 178, 0.13)',
+    fg: '#06B6D4',
   },
   {
-    label: '配置模型',
-    desc: '接入 DeepSeek',
+    label: '接入模型',
+    desc: '配置 DeepSeek 或 OpenAI 兼容服务',
     icon: 'cpu',
     to: '/models',
-    bg: 'linear-gradient(160deg, #5BD97A 0%, #34C759 100%)',
+    bg: 'var(--la-success-bg)',
+    fg: 'var(--la-success-text)',
   },
 ]
 
@@ -147,11 +181,15 @@ onMounted(load)
 
 <template>
   <div class="la-page">
-    <PageHeader title="工作空间" subtitle="平台整体运行概览与快速入口">
+    <PageHeader title="工作空间" subtitle="实时掌握应用运行指标、调用趋势与近期动态">
       <template #actions>
         <NButton :loading="loading" @click="load">
           <template #icon><LaIcon name="refresh" :size="14" /></template>
           刷新
+        </NButton>
+        <NButton type="primary" @click="router.push('/workflows?create=1')">
+          <template #icon><LaIcon name="plus" :size="14" /></template>
+          创建工作流
         </NButton>
       </template>
     </PageHeader>
@@ -166,83 +204,123 @@ onMounted(load)
     </div>
 
     <template v-else>
-      <!-- 统计卡片 -->
+      <!-- 核心指标 -->
       <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-        <StatCard label="Agent 总数" :value="stats.applications ?? 0" icon="robot" tone="blue" :loading="loading" />
-        <StatCard label="已发布应用" :value="stats.published ?? 0" icon="zap" tone="green" :loading="loading" />
+        <StatCard label="工作流总数" :value="stats.workflows ?? 0" icon="flow" tone="indigo" :loading="loading" />
+        <StatCard label="对话工作流" :value="stats.chatflows ?? 0" icon="chatSmile" tone="blue" :loading="loading" />
+        <StatCard label="已发布工作流" :value="stats.published_workflows ?? 0" icon="zap" tone="green" :loading="loading" />
         <StatCard label="知识库" :value="stats.datasets ?? 0" icon="book" tone="teal" :loading="loading" />
-        <StatCard label="工作流" :value="stats.workflows ?? 0" icon="flow" tone="indigo" :loading="loading" />
         <StatCard label="累计运行" :value="formatNumber(stats.runs)" icon="history" tone="purple" :loading="loading" />
         <StatCard label="Token 消耗" :value="formatNumber(stats.tokens)" icon="chart" tone="orange" :loading="loading" />
       </div>
 
-      <!-- 图表区 -->
-      <div class="grid grid-cols-1 xl:grid-cols-3 gap-3 mt-4">
-        <div class="la-card p-4 xl:col-span-2">
-          <div class="flex items-center justify-between mb-1 px-0.5">
-            <div class="text-[14px] font-semibold text-ink tracking-tight">应用调用趋势</div>
-            <span class="text-[11.5px] text-muted">近 7 天</span>
+      <!-- 快捷工作台入口 -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-4">
+        <button
+          v-for="q in quickActions"
+          :key="q.label"
+          type="button"
+          class="la-tile p-4 flex items-center gap-3.5 group"
+          @click="router.push(q.to)"
+        >
+          <span
+            class="w-10 h-10 rounded-[8px] flex items-center justify-center shrink-0"
+            :style="{ background: q.bg, color: q.fg }"
+          >
+            <LaIcon :name="q.icon" :size="19" />
+          </span>
+          <div class="min-w-0 flex-1">
+            <div class="text-[14px] font-semibold text-ink truncate">{{ q.label }}</div>
+            <div class="text-[12.5px] text-muted truncate mt-0.5">{{ q.desc }}</div>
           </div>
-          <VEcharts :options="trendOption" height="228px" label="近 7 天应用调用趋势折线图" />
+          <LaIcon
+            name="arrowUpRight"
+            :size="16"
+            class="text-muted shrink-0 opacity-60 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
+          />
+        </button>
+      </div>
+
+      <!-- 非对称分析图表区（8 / 4） -->
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-3 mt-4">
+        <div class="la-card p-5 xl:col-span-8">
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="text-[15px] font-semibold text-ink m-0 tracking-tight">应用调用趋势</h2>
+            <span class="text-[12.5px] text-muted">近 7 天</span>
+          </div>
+          <VEcharts :options="trendOption" height="240px" label="近 7 天应用调用趋势折线图" />
         </div>
-        <div class="la-card p-4">
-          <div class="text-[14px] font-semibold text-ink tracking-tight mb-1 px-0.5">模型使用分布</div>
-          <VEcharts :options="modelOption" height="228px" label="模型使用分布饼图" />
+        <div class="la-card p-5 xl:col-span-4">
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="text-[15px] font-semibold text-ink m-0 tracking-tight">模型使用分布</h2>
+            <span class="text-[12.5px] text-muted">按调用次数</span>
+          </div>
+          <VEcharts :options="modelOption" height="240px" label="模型使用分布饼图" />
         </div>
       </div>
 
-      <!-- 列表区（iOS 分组列表） -->
+      <!-- 近期动态双栏 -->
       <div class="grid grid-cols-1 xl:grid-cols-2 gap-3 mt-4">
-        <div class="la-card">
-          <div class="flex items-center justify-between px-4 h-[46px]">
-            <span class="text-[14px] font-semibold text-ink tracking-tight">最近创建的应用</span>
-            <button class="text-[12.5px] text-primary font-medium ios-press" @click="router.push('/applications')">
-              全部
+        <div class="la-card overflow-hidden">
+          <div class="flex items-center justify-between px-4 h-[48px]">
+            <h2 class="text-[14.5px] font-semibold text-ink m-0 tracking-tight">最近编辑的工作流</h2>
+            <button
+              type="button"
+              class="text-[13px] text-primary font-medium ios-press"
+              @click="router.push('/workflows')"
+            >
+              查看全部
             </button>
           </div>
           <div v-if="loading" class="py-10 flex justify-center"><NSpin /></div>
           <EmptyState
-            v-else-if="!recent.applications?.length"
+            v-else-if="!recent.workflows?.length"
             compact
-            icon="robot"
-            title="还没有应用"
-            description="从模板创建一个 Agent，几分钟即可跑通第一次对话"
+            icon="flow"
+            title="还没有工作流"
+            description="创建一个对话工作流或编排工作流，几分钟即可跑通第一次运行"
           >
-            <NButton type="primary" @click="router.push('/applications')">创建应用</NButton>
+            <NButton type="primary" @click="router.push('/workflows?create=1')">创建工作流</NButton>
           </EmptyState>
           <div v-else class="la-list border-t border-line">
             <div
-              v-for="a in recent.applications"
-              :key="a.id"
+              v-for="w in recent.workflows"
+              :key="w.id"
               class="la-row cursor-pointer"
-              @click="a.app_type === 'workflow' ? router.push(`/workflows/${a.id}`) : router.push(`/applications/${a.id}/agent`)"
+              @click="router.push(`/workflows/${w.id}`)"
             >
               <span
-                class="la-icon-tile w-8 h-8 shrink-0"
-                :style="{
-                  background:
-                    a.app_type === 'workflow'
-                      ? 'linear-gradient(160deg, #7B79E8 0%, #5856D6 100%)'
-                      : 'linear-gradient(160deg, #6B8CFF 0%, #184CFF 100%)',
-                }"
+                class="w-8 h-8 rounded-[8px] flex items-center justify-center shrink-0 text-[15px]"
+                :style="{ background: w.icon_bg || '#EEF2FF' }"
               >
-                <LaIcon :name="a.app_type === 'workflow' ? 'flow' : 'robot'" :size="16" :stroke-width="2" />
+                {{ w.icon || (w.mode === 'chatflow' ? '💬' : '⚡') }}
               </span>
               <div class="min-w-0 flex-1 ml-3">
-                <div class="text-[13.5px] text-ink truncate tracking-tight">{{ a.name }}</div>
-                <div class="text-[11.5px] text-muted mt-0.5">{{ formatDate(a.created_at) }}</div>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[14px] font-medium text-ink truncate">{{ w.name }}</span>
+                  <span class="text-[10.5px] px-1.5 py-0.5 rounded bg-inset text-muted shrink-0">
+                    {{ w.mode === 'chatflow' ? '对话工作流' : '编排工作流' }}
+                  </span>
+                </div>
+                <div class="text-[12px] text-muted mt-0.5 tabular-nums">
+                  {{ w.node_count || 0 }} 个节点 · {{ formatDate(w.updated_at) }}
+                </div>
               </div>
-              <StatusTag :status="a.status" />
-              <LaIcon name="chevronRight" :size="14" class="text-muted ml-2 opacity-60" />
+              <StatusTag :status="w.status" />
+              <LaIcon name="chevronRight" :size="15" class="text-muted ml-2 opacity-60" />
             </div>
           </div>
         </div>
 
-        <div class="la-card">
-          <div class="flex items-center justify-between px-4 h-[46px]">
-            <span class="text-[14px] font-semibold text-ink tracking-tight">最近运行记录</span>
-            <button class="text-[12.5px] text-primary font-medium ios-press" @click="router.push('/logs')">
-              全部
+        <div class="la-card overflow-hidden">
+          <div class="flex items-center justify-between px-4 h-[48px]">
+            <h2 class="text-[14.5px] font-semibold text-ink m-0 tracking-tight">最近运行记录</h2>
+            <button
+              type="button"
+              class="text-[13px] text-primary font-medium ios-press"
+              @click="router.push('/logs')"
+            >
+              查看全部
             </button>
           </div>
           <div v-if="loading" class="py-10 flex justify-center"><NSpin /></div>
@@ -260,11 +338,11 @@ onMounted(load)
               class="la-row cursor-pointer"
               @click="openRun(r)"
             >
-              <div class="min-w-0 flex-1">
-                <div class="text-[13.5px] text-ink truncate tracking-tight">
-                  {{ truncate(r.user_input, 40) || '（无输入）' }}
+              <div class="min-w-0 flex-1 pr-3">
+                <div class="text-[14px] text-ink truncate">
+                  {{ truncate(r.user_input, 48) || '（无输入）' }}
                 </div>
-                <div class="text-[11.5px] text-muted mt-0.5">
+                <div class="text-[12px] text-muted mt-0.5 tabular-nums">
                   {{ r.application_name }} · {{ formatDuration(r.duration_ms) }} · {{ r.total_tokens }} tokens
                 </div>
               </div>
@@ -272,23 +350,6 @@ onMounted(load)
             </div>
           </div>
         </div>
-      </div>
-
-      <!-- 快速入口 -->
-      <div class="la-section-label mt-6 mb-2">快速开始</div>
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <button
-          v-for="q in quickActions"
-          :key="q.label"
-          class="la-tile p-4"
-          @click="router.push(q.to)"
-        >
-          <span class="la-icon-tile w-10 h-10" :style="{ background: q.bg }">
-            <LaIcon :name="q.icon" :size="19" :stroke-width="2" />
-          </span>
-          <div class="text-[13.5px] font-semibold text-ink mt-3 tracking-tight">{{ q.label }}</div>
-          <div class="text-[11.5px] text-muted mt-0.5">{{ q.desc }}</div>
-        </button>
       </div>
     </template>
   </div>

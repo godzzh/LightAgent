@@ -28,9 +28,14 @@ class WorkflowEngine:
 
     def __init__(self, graph: dict[str, Any]):
         self.graph = graph or {}
-        self.nodes: list[dict[str, Any]] = list(self.graph.get("nodes") or [])
-        self.edges: list[dict[str, Any]] = list(self.graph.get("edges") or [])
+        # 过滤画布纯注释节点 (type == "note")，不参与校验、拓扑排序或执行
+        raw_nodes = list(self.graph.get("nodes") or [])
+        self.nodes: list[dict[str, Any]] = [n for n in raw_nodes if n.get("type") != "note"]
         self._node_map = {n["id"]: n for n in self.nodes if "id" in n}
+        raw_edges = list(self.graph.get("edges") or [])
+        self.edges: list[dict[str, Any]] = [
+            e for e in raw_edges if e.get("source") in self._node_map or e.get("target") in self._node_map
+        ]
 
     # ------------------------------------------------------------ validation
     def validate(self) -> GraphCheck:
@@ -211,10 +216,16 @@ class WorkflowEngine:
                         yield {"event": "run_error", "data": {"message": f"节点「{title}」异常: {exc}"}}
                         return
 
+                final_outputs = (
+                    ctx.end_outputs
+                    if ctx.end_outputs is not None
+                    else {"answer": ctx.answer or ""}
+                )
                 yield {
                     "event": "run_completed",
                     "data": {
-                        "outputs": {"answer": ctx.answer or ""},
+                        "outputs": final_outputs,
+                        "answer": ctx.answer or "",
                         "node_outputs": executed,
                         "usage": ctx.usage.__dict__,
                         "duration_ms": int((time.perf_counter() - started) * 1000),

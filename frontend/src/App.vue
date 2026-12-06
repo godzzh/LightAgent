@@ -1,214 +1,262 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import {
   NConfigProvider,
   NMessageProvider,
   NDialogProvider,
   NNotificationProvider,
+  darkTheme,
   zhCN,
   dateZhCN,
   type GlobalThemeOverrides,
 } from 'naive-ui'
 import { RouterView } from 'vue-router'
+import { useThemeStore } from '@/stores/theme'
 
-/* 品牌色板（对齐参考项目 Admin 后台：主色 #184cff） */
-const BRAND = '#184CFF'
-const BRAND_HOVER = '#4770FF'
-const BRAND_PRESSED = '#1038D6'
-const TEXT = '#1F2329'
-const TEXT_2 = '#4E5969'
-const BORDER = '#E5EAF3'
+const themeStore = useThemeStore()
 
-const themeOverrides: GlobalThemeOverrides = {
-  common: {
-    // 品牌色：#184cff
-    primaryColor: BRAND,
-    primaryColorHover: BRAND_HOVER,
-    primaryColorPressed: BRAND_PRESSED,
-    primaryColorSuppl: BRAND,
+const naiveTheme = computed(() => (themeStore.isDark ? darkTheme : null))
 
-    // 语义色
-    infoColor: BRAND,
-    successColor: '#34C759',
-    warningColor: '#FF9500',
-    errorColor: '#FF3B30',
+const themeOverrides = computed<GlobalThemeOverrides>(() => {
+  const dark = themeStore.isDark
 
-    // 形状：统一 4px 圆角
-    borderRadius: '4px',
-    borderRadiusSmall: '4px',
+  const brand = dark ? '#4D7CFF' : '#184CFF'
+  const brandSolid = dark ? '#295BFF' : '#184CFF'
+  const brandHover = dark ? '#3D6BFF' : '#3B66FF'
+  const brandPressed = dark ? '#1E4AE8' : '#1038D6'
+  const text1 = dark ? '#F1F5F9' : '#111827'
+  const text2 = dark ? '#CBD5E1' : '#475569'
+  const text3 = dark ? '#94A3B8' : '#64748B'
+  const border = dark ? '#242C3D' : '#E2E8F0'
+  const bgBody = dark ? '#0F131C' : '#F7F8FA'
+  const bgElevated = dark ? '#161B26' : '#FFFFFF'
+  const bgSubtle = dark ? '#1C2331' : '#F1F4F9'
+  const bgInput = dark ? '#121722' : '#FFFFFF'
 
-    // 文本与描边
-    textColorBase: TEXT,
-    textColor1: TEXT,
-    textColor2: TEXT_2,
-    textColor3: '#86909C',
-    borderColor: BORDER,
-    dividerColor: BORDER,
-    placeholderColor: '#86909C',
+  return {
+    common: {
+      primaryColor: brand,
+      primaryColorHover: brandHover,
+      primaryColorPressed: brandPressed,
+      primaryColorSuppl: brand,
 
-    // 字体
-    fontFamily:
-      '-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", Inter, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif',
-    fontFamilyMono: '"SF Mono", "JetBrains Mono", Menlo, Consolas, monospace',
-    fontSize: '14px',
-    fontWeightStrong: '600',
+      infoColor: brand,
+      successColor: dark ? '#4ADE80' : '#16A34A',
+      warningColor: dark ? '#FBBF24' : '#D97706',
+      errorColor: dark ? '#F87171' : '#DC2626',
 
-    // 表面层次
-    bodyColor: '#F5F7FA',
-    cardColor: '#FFFFFF',
-    modalColor: '#FFFFFF',
-    popoverColor: '#FFFFFF',
-    tableColor: '#FFFFFF',
-    inputColor: '#FFFFFF',
-    hoverColor: 'rgba(24, 76, 255, 0.06)',
+      borderRadius: '6px',
+      borderRadiusSmall: '6px',
 
-    // 阴影：iOS 极轻
-    boxShadow1: '0 4px 20px rgba(15,23,42,0.06)',
-    boxShadow2: '0 8px 28px rgba(15,23,42,0.10)',
-    boxShadow3: '0 24px 70px rgba(15,23,42,0.18)',
-  },
+      textColorBase: text1,
+      textColor1: text1,
+      textColor2: text2,
+      textColor3: text3,
+      borderColor: border,
+      dividerColor: border,
+      placeholderColor: dark ? '#64748B' : '#94A3B8',
 
-  Layout: {
-    color: '#F5F7FA',
-    siderColor: '#F8F9FF',
-  },
+      fontFamily:
+        'Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
+      fontFamilyMono: '"SarasaMonoSC", "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace',
+      fontSize: '14px',
+      fontWeightStrong: '600',
 
-  Button: {
-    borderRadiusTiny: '4px',
-    borderRadiusSmall: '4px',
-    borderRadiusMedium: '4px',
-    borderRadiusLarge: '4px',
-    fontWeight: '500',
-    textColorPrimary: '#FFFFFF',
-    textColorHoverPrimary: '#FFFFFF',
-    textColorPressedPrimary: '#FFFFFF',
-    textColorFocusPrimary: '#FFFFFF',
-    colorPrimary: BRAND,
-    colorHoverPrimary: BRAND_HOVER,
-    colorPressedPrimary: BRAND_PRESSED,
-    colorFocusPrimary: BRAND_HOVER,
-    borderPrimary: '1px solid transparent',
-    borderHoverPrimary: '1px solid transparent',
-    borderPressedPrimary: '1px solid transparent',
-    borderFocusPrimary: '1px solid transparent',
-    // 默认按钮：iOS 浅灰填充
-    color: '#FFFFFF',
-    colorHover: '#F5F5F7',
-    colorPressed: '#EBEBF0',
-    border: '1px solid rgba(60,60,67,0.13)',
-    borderHover: '1px solid rgba(60,60,67,0.18)',
-    borderPressed: '1px solid rgba(60,60,67,0.22)',
-    textColor: TEXT,
-    textColorHover: TEXT,
-    textColorPressed: TEXT,
-  },
+      bodyColor: bgBody,
+      cardColor: bgElevated,
+      modalColor: bgElevated,
+      popoverColor: dark ? '#1C2331' : '#FFFFFF',
+      tableColor: bgElevated,
+      inputColor: bgInput,
+      hoverColor: dark ? 'rgba(77, 124, 255, 0.12)' : 'rgba(24, 76, 255, 0.06)',
 
-  Input: {
-    borderRadius: '4px',
-    heightMedium: '36px',
-    heightLarge: '42px',
-    color: '#FFFFFF',
-    colorFocus: '#FFFFFF',
-    border: `1px solid ${BORDER}`,
-    borderHover: '1px solid #8EADFF',
-    borderFocus: `1px solid ${BRAND}`,
-    boxShadowFocus: '0 0 0 3px rgba(24,76,255,0.10)',
-    placeholderColor: '#86909C',
-  },
+      boxShadow1: dark
+        ? '0 2px 12px rgba(0, 0, 0, 0.45)'
+        : '0 2px 12px rgba(15, 23, 42, 0.06)',
+      boxShadow2: dark
+        ? '0 10px 28px rgba(0, 0, 0, 0.6)'
+        : '0 8px 24px rgba(15, 23, 42, 0.10)',
+      boxShadow3: dark
+        ? '0 24px 64px rgba(0, 0, 0, 0.72)'
+        : '0 24px 64px rgba(15, 23, 42, 0.20)',
+    },
 
-  InternalSelection: {
-    borderRadius: '4px',
-    heightMedium: '36px',
-    heightLarge: '42px',
-    border: `1px solid ${BORDER}`,
-    borderHover: '1px solid #8EADFF',
-    borderActive: `1px solid ${BRAND}`,
-    borderFocus: `1px solid ${BRAND}`,
-    boxShadowActive: '0 0 0 3px rgba(24,76,255,0.10)',
-    boxShadowFocus: '0 0 0 3px rgba(24,76,255,0.10)',
-  },
+    Layout: {
+      color: bgBody,
+      siderColor: dark ? '#090C12' : '#EEF1F6',
+    },
 
-  Card: {
-    borderRadius: '4px',
-    color: '#FFFFFF',
-    borderColor: BORDER,
-    paddingMedium: '18px',
-  },
+    Button: {
+      borderRadiusTiny: '6px',
+      borderRadiusSmall: '6px',
+      borderRadiusMedium: '6px',
+      borderRadiusLarge: '6px',
+      fontWeight: '500',
+      textColorPrimary: '#FFFFFF',
+      textColorHoverPrimary: '#FFFFFF',
+      textColorPressedPrimary: '#FFFFFF',
+      textColorFocusPrimary: '#FFFFFF',
+      colorPrimary: brandSolid,
+      colorHoverPrimary: brandHover,
+      colorPressedPrimary: brandPressed,
+      colorFocusPrimary: brandHover,
+      borderPrimary: '1px solid transparent',
+      borderHoverPrimary: '1px solid transparent',
+      borderPressedPrimary: '1px solid transparent',
+      borderFocusPrimary: '1px solid transparent',
+      color: dark ? '#1C2331' : '#FFFFFF',
+      colorHover: dark ? '#242D3F' : '#F8FAFC',
+      colorPressed: dark ? '#171E2B' : '#F1F5F9',
+      border: `1px solid ${dark ? '#2B354A' : '#CBD5E1'}`,
+      borderHover: `1px solid ${dark ? '#3B4863' : '#94A3B8'}`,
+      borderPressed: `1px solid ${dark ? '#475569' : '#64748B'}`,
+      textColor: text1,
+      textColorHover: text1,
+      textColorPressed: text1,
+    },
 
-  DataTable: {
-    thColor: '#F7F9FC',
-    thTextColor: '#64748B',
-    thFontWeight: '500',
-    borderRadius: '4px',
-    tdColor: '#FFFFFF',
-    tdColorHover: '#F8FAFF',
-    borderColor: BORDER,
-    thPaddingMedium: '10px 14px',
-    tdPaddingMedium: '12px 14px',
-  },
+    Input: {
+      borderRadius: '6px',
+      heightMedium: '36px',
+      heightLarge: '42px',
+      color: bgInput,
+      colorFocus: bgInput,
+      border: `1px solid ${border}`,
+      borderHover: `1px solid ${dark ? '#4D7CFF' : '#6B8CFF'}`,
+      borderFocus: `1px solid ${brand}`,
+      boxShadowFocus: dark
+        ? '0 0 0 3px rgba(77, 124, 255, 0.20)'
+        : '0 0 0 3px rgba(24, 76, 255, 0.12)',
+      placeholderColor: dark ? '#64748B' : '#94A3B8',
+    },
 
-  Modal: {
-    borderRadius: '4px',
-  },
+    InternalSelection: {
+      borderRadius: '6px',
+      heightMedium: '36px',
+      heightLarge: '42px',
+      color: bgInput,
+      colorActive: bgInput,
+      border: `1px solid ${border}`,
+      borderHover: `1px solid ${dark ? '#4D7CFF' : '#6B8CFF'}`,
+      borderActive: `1px solid ${brand}`,
+      borderFocus: `1px solid ${brand}`,
+      boxShadowActive: dark
+        ? '0 0 0 3px rgba(77, 124, 255, 0.20)'
+        : '0 0 0 3px rgba(24, 76, 255, 0.12)',
+      boxShadowFocus: dark
+        ? '0 0 0 3px rgba(77, 124, 255, 0.20)'
+        : '0 0 0 3px rgba(24, 76, 255, 0.12)',
+    },
 
-  Drawer: {
-    borderRadius: '4px 0 0 4px',
-  },
+    Card: {
+      borderRadius: '10px',
+      color: bgElevated,
+      borderColor: border,
+      paddingMedium: '18px',
+    },
 
-  Tag: {
-    borderRadius: '999px',
-    heightMedium: '22px',
-    fontSizeMedium: '12px',
-  },
+    DataTable: {
+      thColor: bgSubtle,
+      thTextColor: text3,
+      thFontWeight: '500',
+      borderRadius: '6px',
+      tdColor: bgElevated,
+      tdColorHover: dark ? '#1B2232' : '#F5F8FF',
+      borderColor: border,
+      thPaddingMedium: '10px 14px',
+      tdPaddingMedium: '12px 14px',
+    },
 
-  Tabs: {
-    tabFontWeightActive: '600',
-    tabFontWeight: '500',
-    tabTextColorActiveLine: TEXT,
-    barColor: BRAND,
-    tabBorderColor: BORDER,
-  },
+    Modal: {
+      borderRadius: '6px',
+      color: bgElevated,
+    },
 
-  Switch: {
-    // railColorActive 默认取 common.primaryColor；此前硬编码绿色导致与主题不一致。
-    // railBorderRadius* / buttonBorderRadius* 默认取 common.borderRadius（4px），
-    // 配合模板里的 :round="false" 即为方形轨道。
-    railColorActive: BRAND,
-    railColor: 'rgba(120,120,128,0.16)',
-  },
+    Drawer: {
+      borderRadius: '10px 0 0 10px',
+      color: bgElevated,
+      headerBorderBottom: `1px solid ${border}`,
+      footerBorderTop: `1px solid ${border}`,
+    },
 
-  Popover: {
-    borderRadius: '4px',
-    padding: '6px',
-  },
+    Tag: {
+      borderRadius: '999px',
+      heightMedium: '22px',
+      fontSizeMedium: '12px',
+    },
 
-  Dropdown: {
-    borderRadius: '4px',
-    optionHeightMedium: '34px',
-    fontSizeMedium: '13.5px',
-  },
+    Tabs: {
+      tabFontWeightActive: '600',
+      tabFontWeight: '500',
+      tabTextColorActiveLine: text1,
+      barColor: brand,
+      tabBorderColor: border,
+    },
 
-  Pagination: {
-    itemBorderRadius: '4px',
-  },
+    Switch: {
+      railColorActive: brandSolid,
+      railColor: dark ? 'rgba(148, 163, 184, 0.24)' : 'rgba(100, 116, 139, 0.22)',
+    },
 
-  Message: {
-    borderRadius: '4px',
-    boxShadow: '0 8px 32px -8px rgba(0,0,0,0.18)',
-  },
+    Popover: {
+      borderRadius: '10px',
+      padding: '6px',
+    },
 
-  Notification: {
-    borderRadius: '4px',
-  },
+    Tooltip: {
+      borderRadius: '8px',
+      padding: '6px 10px',
+      color: dark ? '#242D3F' : '#1E293B',
+      textColor: '#F8FAFC',
+      peers: {
+        Popover: {
+          borderRadius: '8px',
+          padding: '6px 10px',
+          color: dark ? '#242D3F' : '#1E293B',
+          textColor: '#F8FAFC',
+        },
+      },
+    },
 
-  Empty: {
-    textColor: TEXT_2,
-  },
-}
+    Dropdown: {
+      borderRadius: '10px',
+      optionHeightMedium: '34px',
+      fontSizeMedium: '13.5px',
+      color: bgElevated,
+      optionColorHover: dark ? '#242D3F' : '#F1F5F9',
+    },
+
+    Pagination: {
+      itemBorderRadius: '6px',
+    },
+
+    Message: {
+      borderRadius: '8px',
+      color: bgElevated,
+      colorInfo: bgElevated,
+      colorSuccess: bgElevated,
+      colorWarning: bgElevated,
+      colorError: bgElevated,
+      textColor: text1,
+      boxShadow: dark
+        ? '0 10px 32px -8px rgba(0, 0, 0, 0.65)'
+        : '0 8px 28px -8px rgba(15, 23, 42, 0.18)',
+    },
+
+    Notification: {
+      borderRadius: '8px',
+      color: bgElevated,
+      boxShadow: dark
+        ? '0 12px 36px -8px rgba(0, 0, 0, 0.68)'
+        : '0 8px 28px -8px rgba(15, 23, 42, 0.18)',
+    },
+  }
+})
 </script>
 
 <template>
-  <NConfigProvider :theme-overrides="themeOverrides" :locale="zhCN" :date-locale="dateZhCN">
-    <NMessageProvider>
+  <NConfigProvider :locale="zhCN" :date-locale="dateZhCN" :theme="naiveTheme" :theme-overrides="themeOverrides">
+    <NMessageProvider placement="top">
       <NDialogProvider>
         <NNotificationProvider>
           <RouterView />

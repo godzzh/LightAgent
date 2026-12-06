@@ -36,12 +36,12 @@ async function copy() {
 
     <div class="max-w-[calc(100%-44px)] min-w-0">
       <div
-        class="px-3.5 py-2.5 text-[13.5px] leading-[1.55]"
-        :class="isUser ? 'text-white' : 'text-ink'"
+        class="px-3.5 py-2.5 text-[13.5px] leading-[1.55] rounded-[10px]"
+        :class="isUser ? 'text-white' : 'text-ink bg-elevated border border-line shadow-card'"
         :style="
           isUser
-            ? 'background:#184CFF;border-radius:8px;box-shadow:0 1px 2px rgba(24,76,255,0.2)'
-            : 'background:#FFFFFF;border-radius:8px;box-shadow:0 1px 2px rgba(0,0,0,0.04),0 6px 18px -12px rgba(0,0,0,0.14)'
+            ? 'background: var(--la-primary-solid); box-shadow: 0 1px 3px rgb(var(--la-primary-rgb) / 0.25)'
+            : undefined
         "
       >
         <div v-if="isUser" class="whitespace-pre-wrap break-words">{{ message.content }}</div>
@@ -71,7 +71,7 @@ async function copy() {
             v-for="(k, i) in message.meta.knowledge"
             :key="k.segment_id"
             class="text-[11px] px-2 py-1 rounded-[6px] cursor-help"
-            style="background: rgba(24,76,255,0.1); color: #184cff"
+            style="background: var(--la-info-bg); color: var(--la-info-text)"
             :title="k.content"
           >
             [{{ i + 1 }}] {{ k.document_name }} · {{ k.score.toFixed(2) }}
@@ -84,18 +84,17 @@ async function copy() {
         <div
           v-for="(t, i) in message.meta.toolCalls"
           :key="i"
-          class="text-[11.5px] rounded-[6px] px-2.5 py-2"
-          style="background: rgba(118, 118, 128, 0.07); color: rgba(60, 60, 67, 0.72)"
+          class="text-[11.5px] rounded-[6px] px-2.5 py-2 bg-inset text-ink-2"
         >
           <div class="flex items-center gap-1 font-medium">
             <LaIcon name="tool" :size="12" />
             {{ t.name }}
-            <span v-if="t.error" style="color: #ff3b30">· 失败</span>
+            <span v-if="t.error" style="color: var(--la-error-text)">· 失败</span>
           </div>
           <div class="text-[11px] text-muted mt-0.5 break-all">
             入参 {{ JSON.stringify(t.arguments) }}
           </div>
-          <div v-if="t.error" class="text-[11px] mt-0.5" style="color: #ff3b30">{{ t.error }}</div>
+          <div v-if="t.error" class="text-[11px] mt-0.5" style="color: var(--la-error-text)">{{ t.error }}</div>
         </div>
       </div>
 

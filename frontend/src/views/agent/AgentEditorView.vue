@@ -255,12 +255,12 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="h-[calc(100vh-52px)] flex overflow-hidden bg-surface">
+  <div class="h-full flex overflow-hidden bg-surface">
     <div v-if="loading" class="flex-1 flex items-center justify-center"><NSpin /></div>
 
     <template v-else-if="app && config">
       <!-- 左：配置 -->
-      <div class="w-[380px] shrink-0 border-r border-line bg-white">
+      <div class="w-[380px] shrink-0 border-r border-line bg-elevated">
         <ConfigPanel
           :config="config"
           :models="models"
@@ -322,7 +322,7 @@ onMounted(load)
               <button
                 v-for="q in config.opening_questions"
                 :key="q"
-                class="ios-press text-[12.5px] px-3.5 py-2 rounded-full bg-white border border-line text-[rgba(60,60,67,0.8)] hover:text-primary hover:border-[rgba(24,76,255,0.4)]"
+                class="ios-press text-[12.5px] px-3.5 py-2 rounded-full bg-elevated border border-line text-ink-2 hover:text-primary hover:border-primary/50"
                 @click="((input = q), send())"
               >
                 {{ q }}
@@ -333,11 +333,10 @@ onMounted(load)
           <ChatMessage v-for="(m, i) in messages" :key="m.id || i" :message="m" />
         </div>
 
-        <!-- 输入区：iOS 消息输入条 -->
-        <div class="shrink-0 px-4 py-3 border-t border-line" style="background: rgba(255, 255, 255, 0.8)">
+        <!-- 输入区 -->
+        <div class="shrink-0 px-4 py-3 border-t border-line bg-elevated/80">
           <div
-            class="rounded-[8px] bg-white transition-all"
-            style="border: 1px solid rgba(60, 60, 67, 0.13); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03)"
+            class="rounded-[10px] bg-elevated border border-line shadow-card transition-[border-color,box-shadow] duration-150 focus-within:border-primary"
           >
             <NInput
               v-model:value="input"
@@ -380,7 +379,7 @@ onMounted(load)
       </div>
 
       <!-- 右：运行详情 -->
-      <div v-if="showRunPanel" class="w-[300px] shrink-0 border-l border-line bg-white">
+      <div v-if="showRunPanel" class="w-[300px] shrink-0 border-l border-line bg-elevated">
         <RunDetailPanel :run="run" :config="runPanelConfig" />
       </div>
     </template>

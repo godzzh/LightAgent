@@ -11,7 +11,7 @@ from app.core.database import SessionLocal
 from app.models.knowledge import Dataset, Document, DocumentSegment
 from app.services.knowledge.index import embed_texts
 from app.services.knowledge.parser import extract_text
-from app.services.knowledge.splitter import estimate_tokens, split_text
+from app.services.knowledge.splitter import estimate_tokens, extract_keywords, split_text
 
 _running: set[str] = set()
 
@@ -63,6 +63,8 @@ async def process_document(document_id: str) -> None:
                     content=c.content,
                     tokens=estimate_tokens(c.content),
                     heading=c.heading,
+                    keywords=extract_keywords(c.content),
+                    enabled=True,
                     extra={"strategy": dataset.split_strategy},
                 )
                 db.add(seg)
@@ -71,27 +73,33 @@ async def process_document(document_id: str) -> None:
             await set_status("indexing", 55)
             await db.commit()
 
-            # 向量化（按批，边算边落库，避免长事务）
-            vectors: list[list[float]] = []
-            batch_size = 32
-            try:
-                for i in range(0, len(segments), batch_size):
-                    part = [s.content for s in segments[i : i + batch_size]]
-                    vectors.extend(await embed_texts(db, dataset, part))
-                    progress = 55 + int(40 * min(1.0, (i + batch_size) / max(1, len(segments))))
-                    doc.progress = progress
+            # 经济型索引：仅提取关键词，跳过远程 Embedding 模型调用
+            if (dataset.indexing_technique or "high_quality") != "economy":
+                vectors: list[list[float]] = []
+                batch_size = 32
+                try:
+                    for i in range(0, len(segments), batch_size):
+                        part = [s.content for s in segments[i : i + batch_size]]
+                        vectors.extend(await embed_texts(db, dataset, part))
+                        progress = 55 + int(40 * min(1.0, (i + batch_size) / max(1, len(segments))))
+                        doc.progress = progress
+                        await db.commit()
+                except Exception as exc:  # noqa: BLE001
+                    # 向量化失败：保留切片，标记失败，允许重试
+                    doc.chunk_count = len(segments)
                     await db.commit()
-            except Exception as exc:  # noqa: BLE001
-                # 向量化失败：保留切片，标记失败，允许重试
-                doc.chunk_count = len(segments)
-                await db.commit()
-                raise ValueError(f"向量化失败: {exc}") from exc
+                    raise ValueError(f"向量化失败: {exc}") from exc
 
-            for seg, vec in zip(segments, vectors):
-                seg.embedding = vec
+                for seg, vec in zip(segments, vectors):
+                    seg.embedding = vec
+                await db.commit()
+
+            doc.status = "completed"
+            doc.progress = 100
+            doc.error = ""
             await db.commit()
 
-            # 更新统计
+            # 更新统计（在 doc.status 变为 completed 之后统计，确保计数准确）
             seg_count = (
                 await db.execute(
                     select(func.count(DocumentSegment.id)).where(DocumentSegment.dataset_id == dataset.id)
@@ -107,9 +115,6 @@ async def process_document(document_id: str) -> None:
             dataset.segment_count = int(seg_count)
             dataset.doc_count = int(doc_count)
             dataset.index_status = "ready"
-            doc.status = "completed"
-            doc.progress = 100
-            doc.error = ""
             await db.commit()
             logger.info(f"document {doc.id} indexed: {len(segments)} chunks")
         except Exception as exc:  # noqa: BLE001

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -20,6 +20,9 @@ class ModelProvider(Base, UUIDMixin, TimestampMixin):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
     remark: Mapped[Optional[str]] = mapped_column(Text, default="")
+    description: Mapped[Optional[str]] = mapped_column(Text, default="")
+    credential_status: Mapped[str] = mapped_column(String(24), default="unverified")
+    last_error: Mapped[Optional[str]] = mapped_column(Text, default="")
 
     configs: Mapped[list["ModelConfig"]] = relationship(
         back_populates="provider", cascade="all, delete-orphan"
@@ -34,7 +37,11 @@ class ModelConfig(Base, UUIDMixin, TimestampMixin):
     )
     display_name: Mapped[str] = mapped_column(String(120))
     model_name: Mapped[str] = mapped_column(String(120))
-    model_type: Mapped[str] = mapped_column(String(16), default="llm")  # llm / embedding / rerank
+    model_type: Mapped[str] = mapped_column(
+        String(16), default="llm"
+    )  # llm / embedding / rerank / speech2text / tts
+    mode: Mapped[str] = mapped_column(String(24), default="chat")  # chat / completion / ""
+    features: Mapped[Optional[list]] = mapped_column(JSON, default=list)
     temperature: Mapped[float] = mapped_column(Float, default=0.7)
     top_p: Mapped[float] = mapped_column(Float, default=1.0)
     max_tokens: Mapped[int] = mapped_column(Integer, default=2048)

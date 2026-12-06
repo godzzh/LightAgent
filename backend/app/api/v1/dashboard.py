@@ -40,6 +40,20 @@ async def overview(user: User = Depends(get_current_user), db: AsyncSession = De
     workflow_total = (
         await db.execute(select(func.count(Workflow.id)).where(Workflow.workspace_id == ws.id))
     ).scalar_one()
+    chatflow_total = (
+        await db.execute(
+            select(func.count(Workflow.id)).where(
+                Workflow.workspace_id == ws.id, Workflow.mode == "chatflow"
+            )
+        )
+    ).scalar_one()
+    published_wf = (
+        await db.execute(
+            select(func.count(Workflow.id)).where(
+                Workflow.workspace_id == ws.id, Workflow.status == "published"
+            )
+        )
+    ).scalar_one()
 
     # 注意：select(Application.id) 的 scalars 返回的是主键值本身，不能再取 .id
     app_ids: list[str] = list(
@@ -68,9 +82,17 @@ async def overview(user: User = Depends(get_current_user), db: AsyncSession = De
         (await db.execute(select(Workflow.id).where(Workflow.workspace_id == ws.id))).scalars().all()
     )
     wf_runs = 0
+    wf_tokens = 0
     if wf_ids:
         wf_runs = (
             await db.execute(select(func.count(WorkflowRun.id)).where(WorkflowRun.workflow_id.in_(wf_ids)))
+        ).scalar_one()
+        wf_tokens = (
+            await db.execute(
+                select(func.coalesce(func.sum(WorkflowRun.total_tokens), 0)).where(
+                    WorkflowRun.workflow_id.in_(wf_ids)
+                )
+            )
         ).scalar_one()
 
     return {
@@ -80,8 +102,10 @@ async def overview(user: User = Depends(get_current_user), db: AsyncSession = De
             "published": int(published),
             "datasets": int(dataset_total),
             "workflows": int(workflow_total),
+            "chatflows": int(chatflow_total),
+            "published_workflows": int(published_wf),
             "runs": int(run_total or 0) + int(wf_runs or 0),
-            "tokens": int(tokens or 0),
+            "tokens": int(tokens or 0) + int(wf_tokens or 0),
         },
     }
 
@@ -125,6 +149,48 @@ async def recent(user: User = Depends(get_current_user), db: AsyncSession = Depe
             }
             for r in rows
         ]
+    wfs = (
+        await db.execute(
+            select(Workflow)
+            .where(Workflow.workspace_id == ws.id)
+            .order_by(Workflow.updated_at.desc())
+            .limit(6)
+        )
+    ).scalars().all()
+
+    wf_ids: list[str] = list(
+        (await db.execute(select(Workflow.id).where(Workflow.workspace_id == ws.id))).scalars().all()
+    )
+    wf_runs_list = []
+    if wf_ids:
+        wrows = (
+            await db.execute(
+                select(WorkflowRun)
+                .where(WorkflowRun.workflow_id.in_(wf_ids))
+                .order_by(WorkflowRun.created_at.desc())
+                .limit(8)
+            )
+        ).scalars().all()
+        wf_name_map = {
+            w.id: w.name
+            for w in (await db.execute(select(Workflow).where(Workflow.id.in_(wf_ids)))).scalars().all()
+        }
+        wf_runs_list = [
+            {
+                "id": r.id,
+                "type": "workflow",
+                "application_id": r.workflow_id,
+                "application_name": wf_name_map.get(r.workflow_id, "已删除工作流"),
+                "status": r.status,
+                "user_input": str((r.inputs or {}).get("query") or r.inputs or "")[:60],
+                "total_tokens": r.total_tokens,
+                "duration_ms": r.duration_ms,
+                "created_at": r.created_at,
+            }
+            for r in wrows
+        ]
+    merged_runs = sorted(runs + wf_runs_list, key=lambda x: x["created_at"], reverse=True)[:8]
+
     return {
         "applications": [
             {
@@ -137,7 +203,21 @@ async def recent(user: User = Depends(get_current_user), db: AsyncSession = Depe
             }
             for a in apps
         ],
-        "runs": runs,
+        "workflows": [
+            {
+                "id": w.id,
+                "name": w.name,
+                "mode": w.mode or "workflow",
+                "status": w.status,
+                "icon": w.icon or ("💬" if w.mode == "chatflow" else "⚡"),
+                "icon_bg": w.icon_bg or ("#E0F2FE" if w.mode == "chatflow" else "#EEF2FF"),
+                "node_count": len([n for n in (w.graph or {}).get("nodes", []) if n.get("type") != "note"]),
+                "updated_at": w.updated_at,
+                "created_at": w.created_at,
+            }
+            for w in wfs
+        ],
+        "runs": merged_runs,
     }
 
 
@@ -167,6 +247,22 @@ async def trend(user: User = Depends(get_current_user), db: AsyncSession = Depen
                 buckets[key] += 1
             if model_name:
                 models[model_name] = models.get(model_name, 0) + 1
+
+    wf_ids: list[str] = list(
+        (await db.execute(select(Workflow.id).where(Workflow.workspace_id == ws.id))).scalars().all()
+    )
+    if wf_ids:
+        wrows = (
+            await db.execute(
+                select(WorkflowRun.created_at).where(
+                    WorkflowRun.workflow_id.in_(wf_ids), WorkflowRun.created_at >= since
+                )
+            )
+        ).all()
+        for (created,) in wrows:
+            key = created.strftime("%Y-%m-%d")
+            if key in buckets:
+                buckets[key] += 1
 
     return {
         "trend": [{"date": d, "count": buckets[d]} for d in days],

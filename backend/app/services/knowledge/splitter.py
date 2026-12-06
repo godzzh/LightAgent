@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Optional
 
@@ -86,8 +87,12 @@ def split_text(
     separator: str = "\n\n",
     keep_heading: bool = True,
     clean_whitespace: bool = True,
+    remove_urls_emails: bool = False,
 ) -> list[Chunk]:
     """按策略切片。strategy: fixed / paragraph / heading / separator"""
+    if remove_urls_emails:
+        text = re.sub(r"https?://\S+|www\.\S+", "", text)
+        text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "", text)
     if clean_whitespace:
         text = re.sub(r"[ \t]+", " ", text)
         text = re.sub(r"\n{3,}", "\n\n", text)
@@ -124,3 +129,32 @@ def estimate_tokens(text: str) -> int:
     cjk = len(re.findall(r"[\u4e00-\u9fff]", text))
     other = len(text) - cjk
     return int(cjk + other / 4) + 1
+
+
+_STOPWORDS = {
+    "the", "and", "for", "that", "this", "with", "from", "are", "was", "were", "have", "has",
+    "的", "了", "在", "是", "和", "与", "及", "或", "对", "为", "中", "上", "下", "等", "可以", "通过", "进行",
+}
+
+
+def extract_keywords(text: str, top_n: int = 6) -> list[str]:
+    """提取文本高频关键词（支持中英文混合，供经济型倒排索引与分段标签展示）。"""
+    if not text:
+        return []
+    tokens: list[str] = []
+    # 英文/数字词
+    for w in re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,}", text.lower()):
+        if w not in _STOPWORDS:
+            tokens.append(w)
+    # 中文连续词段（取 2-4 字短语）
+    for seg in re.findall(r"[\u4e00-\u9fff]{2,}", text):
+        if len(seg) <= 4:
+            if seg not in _STOPWORDS:
+                tokens.append(seg)
+        else:
+            for i in range(0, min(len(seg) - 1, 24), 2):
+                gram = seg[i : i + 2]
+                if gram not in _STOPWORDS:
+                    tokens.append(gram)
+    counts = Counter(tokens)
+    return [k for k, _ in counts.most_common(top_n)]

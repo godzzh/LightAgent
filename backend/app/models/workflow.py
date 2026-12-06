@@ -19,9 +19,16 @@ class Workflow(Base, UUIDMixin, TimestampMixin):
     )
     name: Mapped[str] = mapped_column(String(128), index=True)
     description: Mapped[Optional[str]] = mapped_column(Text, default="")
+    mode: Mapped[str] = mapped_column(String(24), default="workflow", index=True)  # workflow | chatflow
+    icon: Mapped[str] = mapped_column(String(32), default="🤖")
+    icon_bg: Mapped[str] = mapped_column(String(16), default="#EEF4FF")
     graph: Mapped[dict[str, Any]] = mapped_column(JSON, default=lambda: {"nodes": [], "edges": []})
+    features: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    environment_variables: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    conversation_variables: Mapped[list[Any]] = mapped_column(JSON, default=list)
     version: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(16), default="draft")
+    published_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     run_count: Mapped[int] = mapped_column(Integer, default=0)
 
     runs: Mapped[list["WorkflowRun"]] = relationship(

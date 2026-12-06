@@ -21,21 +21,11 @@ const routes: RouteRecordRaw[] = [
       },
       {
         path: 'applications',
-        name: 'applications',
-        component: () => import('@/views/applications/ApplicationsView.vue'),
-        meta: { title: '应用管理', icon: 'apps' },
+        redirect: '/workflows',
       },
       {
-        path: 'applications/:id/agent',
-        name: 'agent-editor',
-        component: () => import('@/views/agent/AgentEditorView.vue'),
-        meta: { title: 'Agent 调试', hideInMenu: true },
-      },
-      {
-        path: 'applications/:id/publish',
-        name: 'app-publish',
-        component: () => import('@/views/applications/PublishView.vue'),
-        meta: { title: '应用发布', hideInMenu: true },
+        path: 'applications/:pathMatch(.*)*',
+        redirect: '/workflows',
       },
       {
         path: 'knowledge',
@@ -44,10 +34,22 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '知识库', icon: 'book' },
       },
       {
+        path: 'knowledge/create',
+        name: 'knowledge-create',
+        component: () => import('@/views/knowledge/KnowledgeCreateView.vue'),
+        meta: { title: '创建知识库', hideInMenu: true, fullscreen: true },
+      },
+      {
+        path: 'knowledge/:id/upload',
+        name: 'knowledge-upload',
+        component: () => import('@/views/knowledge/KnowledgeCreateView.vue'),
+        meta: { title: '添加文档', hideInMenu: true, fullscreen: true },
+      },
+      {
         path: 'knowledge/:id',
         name: 'knowledge-detail',
         component: () => import('@/views/knowledge/DatasetDetailView.vue'),
-        meta: { title: '知识库详情', hideInMenu: true },
+        meta: { title: '知识库详情', hideInMenu: true, fullscreen: true },
       },
       {
         path: 'tools',

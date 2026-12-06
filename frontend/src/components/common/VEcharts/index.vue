@@ -22,6 +22,7 @@ import {
 import { CanvasRenderer } from 'echarts/renderers'
 import type { EChartsCoreOption, EChartsType } from 'echarts/core'
 import { useElementSize } from '@vueuse/core'
+import { useThemeStore } from '@/stores/theme'
 
 echarts.use([
   BarChart, LineChart, PieChart, ScatterChart,
@@ -47,6 +48,7 @@ const emit = defineEmits<{
   (e: 'rendered'): void
 }>()
 
+const themeStore = useThemeStore()
 const el = ref<HTMLDivElement | null>(null)
 const myChart = shallowRef<EChartsType | null>(null)
 // 注意：解构必须重命名为 boxWidth/boxHeight，避免与 props.height 同名遮蔽，
@@ -73,13 +75,32 @@ const measureBox = () => {
 
 const setOptions = () => {
   const options = props.options || {}
+  const dark = themeStore.isDark
+  const mergedLegend = options.legend
+    ? {
+        textStyle: { color: dark ? '#CBD5E1' : '#475569', fontSize: 12 },
+        ...options.legend,
+      }
+    : undefined
   myChart.value?.setOption({
-    color: ['#184CFF', '#34C759', '#FF9500', '#AF52DE', '#30B0C7', '#5856D6', '#FF3B30', '#8E8E93'],
-    textStyle: { fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif' },
+    color: dark
+      ? ['#4D7CFF', '#4ADE80', '#FBBF24', '#C084FC', '#38BDF8', '#818CF8', '#F87171', '#94A3B8']
+      : ['#184CFF', '#16A34A', '#D97706', '#9333EA', '#0891B2', '#4F46E5', '#DC2626', '#64748B'],
+    textStyle: {
+      fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
+      color: dark ? '#CBD5E1' : '#475569',
+    },
     ...options,
+    ...(mergedLegend ? { legend: mergedLegend } : {}),
     tooltip: {
       className: 'vecharts-tooltip',
-      extraCssText: 'border-radius:6px;box-shadow:0 8px 28px -8px rgba(0,0,0,0.4);',
+      backgroundColor: dark ? '#1C2331' : '#FFFFFF',
+      borderColor: dark ? '#2A3448' : '#E2E8F0',
+      borderWidth: 1,
+      textStyle: { color: dark ? '#F1F5F9' : '#111827', fontSize: 12.5 },
+      extraCssText: dark
+        ? 'border-radius:8px;box-shadow:0 12px 32px -8px rgba(0,0,0,0.65);'
+        : 'border-radius:8px;box-shadow:0 8px 24px -8px rgba(15,23,42,0.16);',
       ...(options.tooltip || {}),
     },
     grid: { top: '20px', left: '10px', containLabel: true, bottom: '10px', right: '10px', ...(options.grid || {}) },
@@ -117,12 +138,16 @@ const syncSize = () => {
   applyOptions()
 }
 
-watch(() => props.options, () => {
-  myChart.value?.clear()
-  currentIndex = 0
-  optionsApplied = false
-  nextTick(() => applyOptions())
-}, { deep: true })
+watch(
+  [() => props.options, () => themeStore.isDark],
+  () => {
+    myChart.value?.clear()
+    currentIndex = 0
+    optionsApplied = false
+    nextTick(() => applyOptions())
+  },
+  { deep: true },
+)
 watch([boxWidth, boxHeight], syncSize)
 
 onMounted(() => {

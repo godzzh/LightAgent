@@ -28,7 +28,7 @@ const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 
-const tab = ref<'agent' | 'workflow' | 'llm'>('agent')
+const tab = ref<'agent' | 'workflow' | 'llm'>('workflow')
 const loading = ref(false)
 const rows = ref<RunLog[]>([])
 const total = ref(0)
@@ -115,7 +115,7 @@ const columns = computed<DataTableColumns<RunLog>>(() => [
     title: '模型',
     key: 'model_name',
     width: 130,
-    render: (row) => h('span', { class: 'text-[11.5px] text-[rgba(60,60,67,0.7)]' }, row.model_name || '—'),
+    render: (row) => h('span', { class: 'text-[11.5px] text-ink-2' }, row.model_name || '—'),
   },
   {
     title: 'Token',
@@ -182,9 +182,9 @@ onMounted(async () => {
 
     <div class="la-card">
       <NTabs :value="tab" type="line" class="px-3 pt-1" @update:value="changeTab">
-        <NTabPane name="agent" tab="Agent 运行" />
-        <NTabPane name="workflow" tab="Workflow 运行" />
+        <NTabPane name="workflow" tab="工作流运行" />
         <NTabPane name="llm" tab="LLM 调用" />
+        <NTabPane name="agent" tab="历史 Agent 记录" />
       </NTabs>
 
       <div class="flex flex-wrap items-center gap-2 px-3 py-2.5 border-b border-line">
@@ -196,7 +196,7 @@ onMounted(async () => {
           @keyup.enter="((page = 1), load())"
           @clear="((page = 1), load())"
         >
-          <template #prefix><LaIcon name="search" :size="14" class="text-[rgba(60,60,67,0.38)]" /></template>
+          <template #prefix><LaIcon name="search" :size="14" class="text-muted" /></template>
         </NInput>
         <NSelect
           :value="status || ''"
@@ -271,13 +271,13 @@ onMounted(async () => {
 
             <div class="mt-3">
               <div class="text-[12px] font-medium text-ink mb-1">用户输入</div>
-              <div class="bg-[#F7F7F9] border border-line rounded-[8px] p-2 text-[12px] whitespace-pre-wrap">
+              <div class="bg-subtle border border-line rounded-[8px] p-2 text-[12px] text-ink whitespace-pre-wrap">
                 {{ detail.run.user_input || '—' }}
               </div>
             </div>
             <div class="mt-2">
               <div class="text-[12px] font-medium text-ink mb-1">最终输出</div>
-              <div class="bg-white border border-line rounded-[8px] p-2 text-[12px] whitespace-pre-wrap">
+              <div class="bg-elevated border border-line rounded-[8px] p-2 text-[12px] text-ink whitespace-pre-wrap">
                 {{ detail.run.output || '—' }}
               </div>
             </div>
@@ -287,11 +287,11 @@ onMounted(async () => {
               <div class="space-y-1.5">
                 <div v-for="s in detail.steps" :key="s.id" class="border border-line rounded-[8px] p-2">
                   <div class="flex items-center gap-2 text-[11px]">
-                    <span class="px-1.5 py-0.5 rounded bg-[rgba(118,118,128,0.08)] text-[rgba(60,60,67,0.7)]">{{ s.step_type }}</span>
-                    <span v-if="s.tool_name" class="text-[#184CFF] font-mono">{{ s.tool_name }}</span>
+                    <span class="px-1.5 py-0.5 rounded bg-inset text-ink-2">{{ s.step_type }}</span>
+                    <span v-if="s.tool_name" class="text-primary font-mono">{{ s.tool_name }}</span>
                     <span class="text-muted">{{ s.duration_ms }}ms</span>
                   </div>
-                  <div class="text-[11.5px] text-[rgba(60,60,67,0.7)] mt-1 whitespace-pre-wrap break-all max-h-40 overflow-y-auto">
+                  <div class="text-[11.5px] text-ink-2 mt-1 whitespace-pre-wrap break-all max-h-40 overflow-y-auto">
                     {{ s.content }}
                   </div>
                 </div>
@@ -315,11 +315,11 @@ onMounted(async () => {
             </div>
             <div class="mt-3">
               <div class="text-[12px] font-medium text-ink mb-1">输入</div>
-              <pre class="bg-[#F7F7F9] border border-line rounded-[8px] p-2 text-[11.5px] overflow-x-auto">{{ JSON.stringify(detail.run.inputs, null, 2) }}</pre>
+              <pre class="bg-subtle border border-line rounded-[8px] p-2 text-[11.5px] text-ink overflow-x-auto">{{ JSON.stringify(detail.run.inputs, null, 2) }}</pre>
             </div>
             <div class="mt-2">
               <div class="text-[12px] font-medium text-ink mb-1">输出</div>
-              <pre class="bg-white border border-line rounded-[8px] p-2 text-[11.5px] overflow-x-auto">{{ JSON.stringify(detail.run.outputs, null, 2) }}</pre>
+              <pre class="bg-elevated border border-line rounded-[8px] p-2 text-[11.5px] text-ink overflow-x-auto">{{ JSON.stringify(detail.run.outputs, null, 2) }}</pre>
             </div>
             <div class="mt-3">
               <div class="text-[12px] font-medium text-ink mb-1">节点轨迹</div>
@@ -330,8 +330,8 @@ onMounted(async () => {
                     <StatusTag :status="n.status" />
                   </div>
                   <div class="text-[11px] text-muted mt-1">{{ formatDuration(n.duration_ms) }}</div>
-                  <pre v-if="n.error" class="text-[11px] text-[#FF3B30] mt-1 whitespace-pre-wrap">{{ n.error }}</pre>
-                  <pre v-else class="text-[11px] text-[rgba(60,60,67,0.7)] mt-1 whitespace-pre-wrap max-h-32 overflow-y-auto">{{ JSON.stringify(n.outputs, null, 2) }}</pre>
+                  <pre v-if="n.error" class="text-[11px] mt-1 whitespace-pre-wrap" style="color: var(--la-error-text)">{{ n.error }}</pre>
+                  <pre v-else class="text-[11px] text-ink-2 mt-1 whitespace-pre-wrap max-h-32 overflow-y-auto">{{ JSON.stringify(n.outputs, null, 2) }}</pre>
                 </div>
               </div>
             </div>

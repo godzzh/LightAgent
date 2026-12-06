@@ -69,49 +69,40 @@ function onUpdateShow(v: boolean) {
 .v-modal {
   min-width: 360px;
   max-width: calc(100vw - 32px);
-  overflow: visible;
-  background: var(--la-bg-elevated, #fff);
-  border: 1px solid var(--la-separator, #e5eaf3);
-  /* NModal 会把 .n-modal 类挂到本根节点，而 naive-ui 全局覆盖里
-     .n-modal { border-radius: 4px !important } 会压掉面板圆角；
-     这里用同等 !important + 更具体的 scoped 选择器保证自定义面板为 8px。 */
-  border-radius: var(--la-r-panel, 8px) !important;
-  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.18);
+  overflow: hidden;
+  background: var(--la-bg-elevated);
+  border: 1px solid var(--la-border);
+  border-radius: var(--la-r-panel, 10px) !important;
+  box-shadow: var(--la-shadow-modal);
 }
 .v-modal__title {
   position: relative;
   display: flex;
-  height: 56px;
-  padding: 0 14px 0 16px;
+  height: 54px;
+  padding: 0 14px 0 18px;
   align-items: center;
   justify-content: flex-start;
   gap: 16px;
-  background: linear-gradient(90deg, rgba(var(--la-primary-rgb, 24, 76, 255), 0.04), transparent 34%);
-  border-bottom: 1px solid var(--la-separator, #e5eaf3);
-}
-.v-modal__title::before {
-  position: absolute; top: 0; left: 0; width: 108px; height: 2px;
-  border-radius: 8px 0 0 0;
-  background: linear-gradient(90deg, var(--la-blue, #184cff), var(--la-primary-hover, #4770ff), transparent);
-  content: '';
+  background: var(--la-bg-elevated);
+  border-bottom: 1px solid var(--la-border);
 }
 .v-modal__title-tt { display: flex; min-width: 0; align-items: baseline; gap: 10px; }
-.v-modal__title-name { overflow: hidden; color: var(--la-text, #1f2329); font-size: 15px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.v-modal__title-sub { overflow: hidden; color: var(--la-text-3, #86909c); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.v-modal__title-name { overflow: hidden; color: var(--la-text); font-size: 15px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.v-modal__title-sub { overflow: hidden; color: var(--la-text-3); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
 .v-modal__close {
   display: grid; width: 32px; height: 32px; flex: 0 0 auto; padding: 0; margin-left: auto;
-  color: var(--la-text-3, #86909c); background: transparent; border: 0; border-radius: var(--la-r-block, 6px);
+  color: var(--la-text-3); background: transparent; border: 0; border-radius: var(--la-r-block, 6px);
   cursor: pointer; place-items: center; transition: color 150ms ease, background-color 150ms ease;
 }
 .v-modal__close svg { width: 16px; height: 16px; stroke: currentColor; stroke-linecap: round; stroke-width: 1.7; }
-.v-modal__close:hover { color: var(--la-blue, #184cff); background: rgba(var(--la-primary-rgb, 24, 76, 255), 0.08); }
-.v-modal__close:active { background: rgba(var(--la-primary-rgb, 24, 76, 255), 0.14); }
-.v-modal__close:focus-visible { outline: 2px solid rgba(var(--la-primary-rgb, 24, 76, 255), 0.35); outline-offset: 1px; }
+.v-modal__close:hover { color: var(--la-primary); background: rgb(var(--la-primary-rgb) / 0.1); }
+.v-modal__close:active { background: rgb(var(--la-primary-rgb) / 0.16); }
+.v-modal__close:focus-visible { outline: 2px solid rgb(var(--la-primary-rgb) / 0.4); outline-offset: 1px; }
 .v-modal__close:disabled { cursor: not-allowed; opacity: 0.45; }
-.v-modal__content { background: var(--la-bg-elevated, #fff); }
-.v-modal__body { padding: 20px 16px; }
+.v-modal__content { background: var(--la-bg-elevated); }
+.v-modal__body { padding: 20px 18px; }
 .v-modal__footer {
-  display: flex; padding: 12px 16px; justify-content: flex-end; gap: 12px;
-  background: var(--la-bg-subtle, #f8faff); border-top: 1px solid var(--la-separator, #e5eaf3);
+  display: flex; padding: 12px 18px; justify-content: flex-end; gap: 12px;
+  background: var(--la-bg-subtle); border-top: 1px solid var(--la-border);
 }
 </style>

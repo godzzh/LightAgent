@@ -1,24 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { h, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import {
-  NButton,
-  NInput,
-  NInputNumber,
-  NSelect,
-  NSpin,
-  NSwitch,
-  useDialog,
-  useMessage,
-} from 'naive-ui'
+import { NButton, NDropdown, NInput, NSpin, useDialog, useMessage } from 'naive-ui'
 import PageHeader from '@/components/common/PageHeader.vue'
-import EmptyState from '@/components/common/EmptyState.vue'
-import StatusTag from '@/components/common/StatusTag.vue'
 import LaIcon from '@/components/common/LaIcon.vue'
-import { knowledgeApi, modelApi } from '@/api/knowledge'
-import type { Dataset, ModelConfig } from '@/types'
-import { formatDate } from '@/utils/format'
 import VModal from '@/components/common/VModal/index.vue'
+import { knowledgeApi } from '@/api/knowledge'
+import type { Dataset } from '@/types'
+import { formatDate } from '@/utils/format'
 
 const router = useRouter()
 const message = useMessage()
@@ -26,57 +15,78 @@ const dialog = useDialog()
 
 const loading = ref(true)
 const rows = ref<Dataset[]>([])
-const embedModels = ref<ModelConfig[]>([])
 const keyword = ref('')
-const showCreate = ref(false)
-const saving = ref(false)
 
-const form = reactive({
-  name: '',
-  description: '',
-  embedding_model_id: null as string | null,
-  chunk_size: 500,
-  chunk_overlap: 50,
-  split_strategy: 'fixed',
-  separator: '\n\n',
-  keep_heading: true,
-  clean_whitespace: true,
-})
+// 创建空知识库弹窗（1:1 Dify EmptyDatasetCreationModal）
+const showEmptyModal = ref(false)
+const creatingEmpty = ref(false)
+const emptyForm = reactive({ name: '', description: '' })
 
-const embedOptions = computed(() =>
-  embedModels.value.map((m) => ({ label: `${m.display_name} · ${m.model_name}`, value: m.id })),
-)
+// 重命名弹窗
+const showRenameModal = ref(false)
+const renaming = ref(false)
+const renameTarget = ref<Dataset | null>(null)
+const renameForm = reactive({ name: '', description: '' })
 
 async function load() {
   loading.value = true
   try {
-    const res = await knowledgeApi.datasets({ page: 1, page_size: 50, keyword: keyword.value })
+    const res = await knowledgeApi.datasets({ page: 1, page_size: 100, keyword: keyword.value })
     rows.value = res.items
   } finally {
     loading.value = false
   }
 }
 
-async function create() {
-  if (!form.name.trim()) {
-    message.warning('请填写知识库名称')
+async function createEmptyDataset() {
+  if (!emptyForm.name.trim()) {
+    message.warning('请输入知识库名称')
     return
   }
-  saving.value = true
+  creatingEmpty.value = true
   try {
-    const ds = await knowledgeApi.createDataset({ ...form, embedding_model_id: form.embedding_model_id || null })
-    message.success('知识库已创建')
-    showCreate.value = false
+    const ds = await knowledgeApi.createDataset({
+      name: emptyForm.name.trim(),
+      description: emptyForm.description.trim(),
+      indexing_technique: 'economy',
+    })
+    showEmptyModal.value = false
+    emptyForm.name = ''
+    emptyForm.description = ''
+    message.success('已创建空知识库')
     router.push(`/knowledge/${ds.id}`)
   } finally {
-    saving.value = false
+    creatingEmpty.value = false
+  }
+}
+
+function openRename(d: Dataset) {
+  renameTarget.value = d
+  renameForm.name = d.name
+  renameForm.description = d.description || ''
+  showRenameModal.value = true
+}
+
+async function saveRename() {
+  if (!renameTarget.value || !renameForm.name.trim()) return
+  renaming.value = true
+  try {
+    await knowledgeApi.updateDataset(renameTarget.value.id, {
+      name: renameForm.name.trim(),
+      description: renameForm.description.trim(),
+    })
+    showRenameModal.value = false
+    message.success('已更新')
+    await load()
+  } finally {
+    renaming.value = false
   }
 }
 
 function confirmDelete(d: Dataset) {
   dialog.warning({
     title: '删除知识库',
-    content: `确认删除「${d.name}」？其下所有文档与切片都会被删除。`,
+    content: `确认删除「${d.name}」？其下所有文档与分段都将被永久删除。`,
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: async () => {
@@ -87,146 +97,182 @@ function confirmDelete(d: Dataset) {
   })
 }
 
-onMounted(async () => {
-  embedModels.value = (await modelApi.available()).filter((m) => m.model_type === 'embedding')
-  await load()
-})
+function modeText(d: Dataset) {
+  const tech = d.indexing_technique === 'economy' ? '经济' : '高质量'
+  const methodMap: Record<string, string> = {
+    semantic_search: '向量检索',
+    full_text_search: '全文检索',
+    hybrid_search: '混合检索',
+  }
+  const method =
+    d.indexing_technique === 'economy'
+      ? '倒排索引'
+      : methodMap[d.retrieval_model?.search_method || 'hybrid_search'] || '混合检索'
+  return `通用 · ${tech} · ${method}`
+}
+
+function cardOptions() {
+  return [
+    { label: '设置', key: 'settings', icon: () => h(LaIcon, { name: 'settings', size: 14 }) },
+    { label: '重命名', key: 'rename', icon: () => h(LaIcon, { name: 'edit', size: 14 }) },
+    { type: 'divider', key: 'd1' },
+    { label: '删除', key: 'delete', icon: () => h(LaIcon, { name: 'trash', size: 14 }) },
+  ]
+}
+
+function onCardAction(key: string, d: Dataset) {
+  if (key === 'settings') router.push(`/knowledge/${d.id}?tab=settings`)
+  else if (key === 'rename') openRename(d)
+  else if (key === 'delete') confirmDelete(d)
+}
+
+onMounted(load)
 </script>
 
 <template>
   <div class="la-page">
-    <PageHeader title="知识库" subtitle="上传文档、切片向量化，为 Agent 提供 RAG 能力">
+    <PageHeader title="知识库" subtitle="导入文档、文本分段清洗、高质量/经济索引与召回测试">
       <template #actions>
-        <NButton type="primary" @click="showCreate = true">
+        <NInput
+          v-model:value="keyword"
+          placeholder="搜索知识库"
+          clearable
+          class="la-search !w-[220px]"
+          @keyup.enter="load"
+          @clear="load"
+        >
+          <template #prefix><LaIcon name="search" :size="14" class="text-muted" /></template>
+        </NInput>
+        <NButton type="primary" @click="router.push('/knowledge/create')">
           <template #icon><LaIcon name="plus" :size="14" /></template>
           创建知识库
         </NButton>
       </template>
     </PageHeader>
 
-    <div class="flex items-center gap-2 mb-3">
-      <NInput v-model:value="keyword" placeholder="搜索知识库"  clearable class="la-search !w-[240px]"
-        @keyup.enter="load" @clear="load">
-        <template #prefix><LaIcon name="search" :size="14" class="text-[rgba(60,60,67,0.38)]" /></template>
-      </NInput>
-      <NButton @click="load">查询</NButton>
-    </div>
-
     <div v-if="loading" class="la-card p-12 flex justify-center"><NSpin /></div>
 
-    <EmptyState
-      v-else-if="!rows.length"
-      class="la-card"
-      icon="book"
-      title="还没有知识库"
-      description="创建一个知识库并上传 PDF / DOCX / TXT 文档，完成索引后即可被 Agent 检索"
-    >
-      <NButton type="primary" @click="showCreate = true">创建知识库</NButton>
-    </EmptyState>
+    <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+      <!-- Dify 首格：创建知识库卡片 -->
+      <div class="la-card p-4 min-h-[164px] flex flex-col justify-between bg-subtle/40 border-dashed">
+        <div>
+          <button
+            type="button"
+            class="w-full flex items-center gap-3 p-2.5 rounded-[10px] hover:bg-elevated border border-transparent hover:border-line text-left transition-[background-color,border-color] duration-150"
+            @click="router.push('/knowledge/create')"
+          >
+            <span class="w-10 h-10 rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <LaIcon name="plus" :size="20" />
+            </span>
+            <div>
+              <div class="text-[14px] font-semibold text-ink">创建知识库</div>
+              <div class="text-[12px] text-muted mt-0.5">导入自有文本数据，构建 RAG 检索库</div>
+            </div>
+          </button>
+        </div>
+        <div class="pt-3 mt-2 border-t border-line flex items-center justify-between">
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 text-[12px] text-muted hover:text-primary"
+            @click="showEmptyModal = true"
+          >
+            <LaIcon name="book" :size="13" />
+            创建一个空知识库
+          </button>
+          <span class="text-[11px] text-muted">支持 PDF / DOCX / MD / TXT</span>
+        </div>
+      </div>
 
-    <div v-else class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+      <!-- Dify 风格知识库卡片 -->
       <div
         v-for="d in rows"
         :key="d.id"
-        class="la-card p-4 hover:shadow-sm transition-shadow cursor-pointer group"
+        class="la-card p-4 min-h-[164px] flex flex-col justify-between hover:border-primary/45 hover:shadow-card transition-[border-color,box-shadow] duration-150 cursor-pointer"
         @click="router.push(`/knowledge/${d.id}`)"
       >
-        <div class="flex items-start gap-2.5">
-          <span class="la-icon-tile w-9 h-9 shrink-0" style="background: linear-gradient(160deg, #55C8DB 0%, #30B0C7 100%)">
-            <LaIcon name="database" :size="17" :stroke-width="2" />
-          </span>
-          <div class="min-w-0 flex-1">
-            <div class="text-[13.5px] font-medium text-ink truncate">{{ d.name }}</div>
-            <div class="text-[11.5px] text-muted line-clamp-2 mt-0.5 h-[32px]">
-              {{ d.description || '暂无描述' }}
+        <div>
+          <div class="flex items-start gap-3">
+            <span
+              class="w-10 h-10 rounded-[10px] shrink-0 flex items-center justify-center text-[19px] border border-black/5"
+              :style="{ background: d.icon_bg || '#FFF4ED' }"
+            >
+              {{ d.icon || '📙' }}
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="text-[14px] font-semibold text-ink truncate">{{ d.name }}</div>
+              <div class="text-[11px] text-muted truncate mt-0.5">{{ modeText(d) }}</div>
+            </div>
+            <div @click.stop>
+              <NDropdown :options="cardOptions()" trigger="click" @select="(k: string) => onCardAction(k, d)">
+                <button
+                  type="button"
+                  class="w-7 h-7 rounded-md flex items-center justify-center text-muted hover:bg-inset hover:text-ink"
+                  aria-label="更多操作"
+                >
+                  <LaIcon name="more" :size="15" />
+                </button>
+              </NDropdown>
             </div>
           </div>
-          <button
-            type="button"
-            class="la-icon-btn-danger"
-            :aria-label="'删除'"
-            @click.stop="confirmDelete(d)"
-          >
-            <LaIcon name="trash" :size="14" />
-          </button>
+
+          <div class="text-[12.5px] text-muted line-clamp-2 mt-3 leading-[1.5]">
+            {{ d.description || '点击管理文档、预览分段并执行召回测试' }}
+          </div>
         </div>
 
-        <div class="flex items-center gap-3 mt-3 text-[11.5px] text-muted">
-          <span>{{ d.doc_count }} 文档</span>
-          <span>{{ d.segment_count }} 切片</span>
-          <span>Chunk {{ d.chunk_size }}/{{ d.chunk_overlap }}</span>
-        </div>
-
-        <div class="flex items-center justify-between mt-3 pt-3 border-t border-line">
-          <StatusTag :status="d.index_status" />
-          <span class="text-[11px] text-muted">{{ formatDate(d.updated_at, false) }}</span>
+        <div class="flex items-center gap-3 mt-3 pt-3 border-t border-line text-[11.5px] text-muted">
+          <span class="inline-flex items-center gap-1">
+            <LaIcon name="fileText" :size="12" />
+            {{ d.doc_count }} 文档
+          </span>
+          <span class="inline-flex items-center gap-1">
+            <LaIcon name="stack" :size="12" />
+            {{ d.segment_count }} 分段
+          </span>
+          <span class="ml-auto">{{ formatDate(d.updated_at, false) }}</span>
         </div>
       </div>
     </div>
 
-    <VModal v-model:show="showCreate" title="创建知识库" :width="560">
+    <!-- 空知识库弹窗 -->
+    <VModal v-model:show="showEmptyModal" title="创建空知识库" :width="460">
       <div class="space-y-3">
-        <div>
-          <div class="text-[12.5px] text-muted mb-1">名称</div>
-          <NInput v-model:value="form.name" placeholder="例如：产品手册" />
+        <div class="text-[12.5px] text-muted leading-5">
+          空知识库中还没有文档，你可以在创建后随时上传文件或录入文本内容。
         </div>
         <div>
-          <div class="text-[12.5px] text-muted mb-1">描述</div>
-          <NInput v-model:value="form.description" type="textarea" :rows="2" />
+          <div class="text-[12.5px] font-medium text-ink-2 mb-1">知识库名称</div>
+          <NInput v-model:value="emptyForm.name" placeholder="请输入知识库名称" @keyup.enter="createEmptyDataset" />
         </div>
         <div>
-          <div class="text-[12.5px] text-muted mb-1">Embedding 模型（向量化必需）</div>
-          <NSelect
-            v-model:value="form.embedding_model_id"
-            :options="embedOptions"
-            placeholder="选择 embedding 模型"
-            clearable
-          />
-          <div v-if="!embedOptions.length" class="text-[11.5px] text-[#C86A00] mt-1">
-            未配置 Embedding 模型，文档可以上传但无法向量化。请到
-            <RouterLink to="/models" class="text-primary hover:underline">模型管理</RouterLink>
-            添加 embedding 类型模型。
-          </div>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <div class="text-[12.5px] text-muted mb-1">Chunk Size</div>
-            <NInputNumber v-model:value="form.chunk_size" :min="50" :max="4000" :step="50" class="!w-full" />
-          </div>
-          <div>
-            <div class="text-[12.5px] text-muted mb-1">Chunk Overlap</div>
-            <NInputNumber v-model:value="form.chunk_overlap" :min="0" :max="1000" :step="10" class="!w-full" />
-          </div>
-        </div>
-        <div>
-          <div class="text-[12.5px] text-muted mb-1">切片策略</div>
-          <NSelect
-            v-model:value="form.split_strategy"
-            :options="[
-              { label: '固定长度', value: 'fixed' },
-              { label: '按段落', value: 'paragraph' },
-              { label: '按标题', value: 'heading' },
-              { label: '自定义分隔符', value: 'separator' },
-            ]"
-          />
-        </div>
-        <div v-if="form.split_strategy === 'separator'">
-          <div class="text-[12.5px] text-muted mb-1">分隔符</div>
-          <NInput v-model:value="form.separator" placeholder="例如：\n\n 或 ###" />
-        </div>
-        <div class="flex items-center gap-6">
-          <label class="flex items-center gap-2 text-[12.5px] text-ink">
-            <NSwitch v-model:value="form.keep_heading" :round="false" /> 保留标题
-          </label>
-          <label class="flex items-center gap-2 text-[12.5px] text-ink">
-            <NSwitch v-model:value="form.clean_whitespace" :round="false" /> 清理空白字符
-          </label>
+          <div class="text-[12.5px] font-medium text-ink-2 mb-1">描述（可选）</div>
+          <NInput v-model:value="emptyForm.description" type="textarea" :rows="2" placeholder="描述该知识库包含的内容..." />
         </div>
       </div>
       <template #footer>
         <div class="flex justify-end gap-2">
-          <NButton @click="showCreate = false">取消</NButton>
-          <NButton type="primary" :loading="saving" @click="create">创建</NButton>
+          <NButton @click="showEmptyModal = false">取消</NButton>
+          <NButton type="primary" :loading="creatingEmpty" @click="createEmptyDataset">创建</NButton>
+        </div>
+      </template>
+    </VModal>
+
+    <!-- 重命名弹窗 -->
+    <VModal v-model:show="showRenameModal" title="编辑知识库信息" :width="460">
+      <div class="space-y-3">
+        <div>
+          <div class="text-[12.5px] font-medium text-ink-2 mb-1">知识库名称</div>
+          <NInput v-model:value="renameForm.name" />
+        </div>
+        <div>
+          <div class="text-[12.5px] font-medium text-ink-2 mb-1">描述</div>
+          <NInput v-model:value="renameForm.description" type="textarea" :rows="3" />
+        </div>
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton @click="showRenameModal = false">取消</NButton>
+          <NButton type="primary" :loading="renaming" @click="saveRename">保存</NButton>
         </div>
       </template>
     </VModal>
