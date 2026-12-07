@@ -141,6 +141,7 @@ python -m venv .venv
 
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
+# 或 python -m uvicorn app.main:app --reload --port 8000
 ```
 
 <details>
